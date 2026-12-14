@@ -1,7 +1,7 @@
 # Element X Android（自托管定制版）
 
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
-为自托管 Matrix 中继 **`im.iyaoyaoo.top`**（Continuwuity 26.11.1）定制，仅面向该服务器的用户。
+为自托管 Matrix 中继 **`<your-im-domain>`**（Continuwuity 26.11.1）定制，仅面向该服务器的用户。
 
 ## 本 fork 相对上游的改动
 
@@ -19,7 +19,7 @@
 
 在 **Releases** 页下载 APK（推荐 `app-gplay-arm64-v8a-release.apk`，其他机型选 `universal`）。
 
-安装后登录：**「使用其他服务器」→ `im.iyaoyaoo.top`**。
+安装后登录：**「使用其他服务器」→ `<your-im-domain>`**。
 
 ## 推送如何工作（见通知设置 → 分发器 → 「内置推送（自托管）」）
 
