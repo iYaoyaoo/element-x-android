@@ -65,6 +65,7 @@ class InternalPushService : Service() {
         val topic = endpoint.substringAfterLast('/').substringBefore('?')
         currentTopic = topic
         startForegroundInternal()
+        updateNotification("推送连接中…")
         handler.removeCallbacksAndMessages(null)
         connect(topic)
         return START_STICKY
@@ -95,6 +96,7 @@ class InternalPushService : Service() {
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     retry = 0
+                    updateNotification("推送已连接")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -117,6 +119,7 @@ class InternalPushService : Service() {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    updateNotification("推送连接失败，重试中（" + (retry + 1) + "）")
                     scheduleReconnect(topic)
                 }
 
@@ -131,6 +134,20 @@ class InternalPushService : Service() {
         retry = (retry + 1).coerceAtMost(6)
         val delaySeconds = 5L shl retry
         handler.postDelayed({ connect(topic) }, delaySeconds * 1000L)
+    }
+
+    private fun updateNotification(text: String) {
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            val n = Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("IM")
+                .setContentText(text)
+                .setOngoing(true)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .build()
+            nm.notify(NOTIFICATION_ID, n)
+        } catch (_: Exception) {
+        }
     }
 
     private fun startForegroundInternal() {
@@ -164,10 +181,16 @@ class InternalPushService : Service() {
         fun start(context: android.content.Context, token: String) {
             val intent = Intent(context, InternalPushService::class.java)
                 .putExtra(KeepInternalDistributor.EXTRA_TOKEN, token)
-            if (Build.VERSION.SDK_INT >= 26) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                // 后台启动 FGS 可能被系统拒绝（Android 12+ 限制）；
+                // START_STICKY 与下次 App 前台时 KeepInternalDistributor 的 REGISTER 会再触发。
+                android.util.Log.w("InternalPush", "start service deferred: " + e.javaClass.simpleName)
             }
         }
     }
