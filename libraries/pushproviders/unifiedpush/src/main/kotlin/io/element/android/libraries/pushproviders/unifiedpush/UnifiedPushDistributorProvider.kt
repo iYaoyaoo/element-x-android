@@ -11,7 +11,6 @@ package io.element.android.libraries.pushproviders.unifiedpush
 import android.content.Context
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
-import io.element.android.libraries.androidutils.system.getApplicationLabel
 import io.element.android.libraries.di.annotations.ApplicationContext
 import io.element.android.libraries.pushproviders.api.Distributor
 import org.unifiedpush.android.connector.UnifiedPush
@@ -26,13 +25,14 @@ class DefaultUnifiedPushDistributorProvider(
 ) : UnifiedPushDistributorProvider {
     override fun getDistributors(): List<Distributor> {
         val distributors = UnifiedPush.getDistributors(context)
-        return distributors.mapNotNull {
-            if (it == context.packageName) {
-                // Exclude self
-                null
-            } else {
-                Distributor(it, context.getApplicationLabel(it))
-            }
-        }
+            .filter { it != context.packageName }
+            .map { Distributor(it, context.getApplicationLabel(it)) }
+        // Always expose our own internal distributor, regardless of what the
+        // UnifiedPush library discovers: the discovery query cannot list
+        // receivers that are not exported, and our internal one is app-private.
+        return distributors + Distributor(
+            context.packageName,
+            UnifiedPushConfig.INTERNAL_DISTRIBUTOR_NAME,
+        )
     }
 }
