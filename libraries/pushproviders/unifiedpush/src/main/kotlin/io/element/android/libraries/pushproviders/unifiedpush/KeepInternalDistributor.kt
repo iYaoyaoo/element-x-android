@@ -44,7 +44,9 @@ class KeepInternalDistributor : BroadcastReceiver() {
                     topic = "up" + randomToken()
                     prefs.edit().putString(PREF_TOPIC, topic).apply()
                 }
-                val endpoint = "https://" + domain + "/ntfy/" + topic + "?up=1"
+                // 推送端点固定走 8443：443 被腾讯云「未备案域名」检查阻断（HTTP 302 webblock /
+                // TLS 握手被 RST），8443 实测放行。只写端口，域名仍从会话动态推导。
+                val endpoint = "https://" + domain + PUSH_PORT_SUFFIX + "/ntfy/" + topic + "?up=1"
                 prefs.edit()
                     .putString(PREF_ENDPOINT, endpoint)
                     .putString(PREF_WS_TOKEN, token)
@@ -79,6 +81,9 @@ class KeepInternalDistributor : BroadcastReceiver() {
         const val EXTRA_ENDPOINT = "endpoint"
         const val EXTRA_BYTES_MESSAGE = "bytesMessage"
         const val EXTRA_MESSAGE_FOR_DISTRIB = "message"
+
+        /** 推送通道端口：443 被未备案阻断，8443 放行。见 endpoint 拼接处注释。 */
+        const val PUSH_PORT_SUFFIX = ":8443"
 
         const val PREFS_NAME = "internal_push_distributor"
         const val PREF_TOPIC = "topic"
