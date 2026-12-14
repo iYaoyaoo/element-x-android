@@ -78,12 +78,12 @@ class InternalPushService : Service() {
     }
 
     private fun connect(topic: String) {
-        // ntfy 的 since 只接受 unix 时间戳/时长/all（不支持 "latest"）。
-        // 首次连接不带 since（只收新消息）；重连时带上次收到的消息时间戳做断线续传。
-        var url = UnifiedPushConfig.INTERNAL_NTFY_BASE_URL + "/ws?topic=" + topic
+        // ntfy 订阅端点格式：<topic>/ws（topic 在路径里，不是 ?topic= 参数）；
+        // since 只接受 unix 时间戳/时长/all。首次连接不带 since，重连带上次时间戳续传。
+        var url = UnifiedPushConfig.INTERNAL_NTFY_BASE_URL + "/" + topic + "/ws"
         val lastTs = prefs().getLong(PREF_LAST_TS, 0L)
         if (lastTs > 0L) {
-            url += "&since=" + lastTs
+            url += "?since=" + lastTs
         }
         val request = Request.Builder().url(url).build()
         webSocket?.cancel()
