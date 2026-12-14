@@ -121,7 +121,9 @@ class InternalPushService : Service() {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    updateNotification("推送连接失败，重试中（" + (retry + 1) + "）")
+                    val code = response?.code?.toString() ?: "-"
+                    updateNotification("连接失败[" + t.javaClass.simpleName + ":" + code + "]重试" + (retry + 1))
+                    android.util.Log.w("InternalPush", "WS onFailure: " + t, t)
                     scheduleReconnect(topic)
                 }
 
