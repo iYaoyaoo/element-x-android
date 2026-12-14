@@ -33,13 +33,18 @@ class KeepInternalDistributor : BroadcastReceiver() {
         when (intent.action) {
             ACTION_DISTRIBUTOR_REGISTER -> {
                 val token = intent.getStringExtra(EXTRA_TOKEN) ?: return
+                // 域名不进源码：REGISTER 的 message_for_distrib 携带 sessionId（@user:domain），
+                // 推送基址从会话的服务器域名动态推导，与登录的 homeserver 同源同域。
+                val sessionId = intent.getStringExtra(EXTRA_MESSAGE_FOR_DISTRIB) ?: return
+                val domain = sessionId.substringAfter(':').substringBefore(':').trim()
+                if (domain.isEmpty()) return
                 val prefs = prefs(context)
                 var topic = prefs.getString(PREF_TOPIC, null)
                 if (topic.isNullOrEmpty()) {
                     topic = "up" + randomToken()
                     prefs.edit().putString(PREF_TOPIC, topic).apply()
                 }
-                val endpoint = UnifiedPushConfig.INTERNAL_NTFY_BASE_URL + "/" + topic + "?up=1"
+                val endpoint = "https://" + domain + "/ntfy/" + topic + "?up=1"
                 prefs.edit()
                     .putString(PREF_ENDPOINT, endpoint)
                     .putString(PREF_WS_TOKEN, token)
@@ -73,6 +78,7 @@ class KeepInternalDistributor : BroadcastReceiver() {
         const val EXTRA_TOKEN = "token"
         const val EXTRA_ENDPOINT = "endpoint"
         const val EXTRA_BYTES_MESSAGE = "bytesMessage"
+        const val EXTRA_MESSAGE_FOR_DISTRIB = "message"
 
         const val PREFS_NAME = "internal_push_distributor"
         const val PREF_TOPIC = "topic"
