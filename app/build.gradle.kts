@@ -59,7 +59,7 @@ android {
 
         // Keep abiFilter for the universalApk
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("armeabi-v7a", "x86", "arm64-v8a", "x86_64")
         }
 
         // Ref: https://developer.android.com/studio/build/configure-apk-splits.html#configure-abi-split
@@ -77,9 +77,10 @@ android {
                 reset()
 
                 if (!buildingAppBundle) {
-                    // 自用场景只需 arm64（目标设备），跳过其他 ABI 与 universal，缩短构建时间
-                    include("arm64-v8a")
-                    isUniversalApk = false
+                    // Specifies a list of ABIs that Gradle should create APKs for.
+                    include("armeabi-v7a", "x86", "arm64-v8a", "x86_64")
+                    // Generate a universal APK that includes all ABIs, so user who installs from CI tool can use this one by default.
+                    isUniversalApk = true
                 }
             }
         }
