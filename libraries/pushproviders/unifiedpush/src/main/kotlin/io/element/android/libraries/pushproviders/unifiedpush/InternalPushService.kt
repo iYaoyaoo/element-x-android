@@ -43,6 +43,8 @@ class InternalPushService : Service() {
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(java.time.Duration.ofSeconds(15))
         .readTimeout(java.time.Duration.ofSeconds(0))
+        // 20s 心跳：检出半开连接（断网/切换网络后 TCP 假活），触发 onFailure 自动重连
+        .pingInterval(java.time.Duration.ofSeconds(20))
         .build()
 
     override fun onBind(intent: Intent?): IBinder? = null
