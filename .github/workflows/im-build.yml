@@ -51,8 +51,8 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: IM 客户端 build-${{ github.run_number }}
           body: |
-            自动构建的 Element X（推送网关已指向自建 sygnal：im.iyaoyaoo.top）
-            安装后登录 im.iyaoyaoo.top 即可。
+            自动构建的 Element X（推送网关已指向自建 sygnal：<your-im-domain>）
+            安装后登录 <your-im-domain> 即可。
           files: app/build/outputs/apk/gplay/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
