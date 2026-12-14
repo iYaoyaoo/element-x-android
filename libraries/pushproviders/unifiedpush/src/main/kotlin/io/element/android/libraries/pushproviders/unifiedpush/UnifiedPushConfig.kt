@@ -22,9 +22,9 @@ object UnifiedPushConfig {
 
     /**
      * Internal distributor ("内置推送"): this very app acts as its own UnifiedPush
-     * distributor, holding a persistent WebSocket connection to our self-hosted
-     * ntfy server. No third party, no FCM, covers every Android brand.
+     * distributor. The ntfy base URL is derived at runtime from the logged-in
+     * session (KeepInternalDistributor), so the server domain never appears in
+     * the source tree.
      */
     const val INTERNAL_DISTRIBUTOR_NAME = "内置推送（自托管）"
-    const val INTERNAL_NTFY_BASE_URL = "https://__IM_DOMAIN__/ntfy"
 }
