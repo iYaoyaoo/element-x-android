@@ -78,6 +78,7 @@ class InternalPushService : Service() {
     }
 
     private fun connect(topic: String) {
+        val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
         // ntfy 订阅端点格式：<topic>/ws（topic 在路径里，不是 ?topic= 参数）；
         // since 只接受 unix 时间戳/时长/all。首次连接不带 since，重连带上次时间戳续传。
         // 基址从已保存的端点推导（https://<domain>），域名不进源码。
