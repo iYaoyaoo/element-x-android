@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?><!--
+<?xml version="1.0" encoding="utf-8"><!--
   ~ Copyright (c) 2025 Element Creations Ltd.
   ~ Copyright 2023 New Vector Ltd.
   ~
@@ -7,6 +7,11 @@
   -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application>
         <receiver
             android:name=".VectorUnifiedPushMessagingReceiver"
@@ -28,11 +33,16 @@
             <intent-filter>
                 <!--
                 This action is checked to track installed and uninstalled distributors.
-                We declare it to keep the background sync as an internal
-                unifiedpush distributor.
+                We declare it to act as the internal unifiedpush distributor: selecting
+                this app as its own distributor routes registration to InternalPushService.
                 -->
                 <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".InternalPushService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
