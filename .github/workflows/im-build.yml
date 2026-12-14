@@ -30,6 +30,13 @@ jobs:
           git fetch upstream develop --no-tags
           git merge upstream/develop --no-edit || echo "::warning::merge conflict, building current develop"
 
+      - name: Inject self-hosted domain from repo variable
+        env:
+          IM_DOMAIN: ${{ vars.IM_DOMAIN }}
+        run: |
+          grep -rl "__IM_DOMAIN__" --include="*.kt" --include="*.xml" . | xargs -r sed -i "s/__IM_DOMAIN__/${IM_DOMAIN}/g"
+          grep -rn "__IM_DOMAIN__" --include="*.kt" . | head -3 || true
+
       - name: Setup build environment
         uses: ./.github/actions/setup-build
         with:
