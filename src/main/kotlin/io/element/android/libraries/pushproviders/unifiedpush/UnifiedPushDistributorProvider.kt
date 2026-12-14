@@ -25,13 +25,14 @@ class DefaultUnifiedPushDistributorProvider(
 ) : UnifiedPushDistributorProvider {
     override fun getDistributors(): List<Distributor> {
         val distributors = UnifiedPush.getDistributors(context)
-        return distributors.mapNotNull {
-            if (it == context.packageName) {
-                // Internal distributor: expose ourselves as a first-class option.
-                Distributor(it, UnifiedPushConfig.INTERNAL_DISTRIBUTOR_NAME)
-            } else {
-                Distributor(it, context.getApplicationLabel(it))
-            }
-        }
+            .filter { it != context.packageName }
+            .map { Distributor(it, context.getApplicationLabel(it)) }
+        // Always expose our own internal distributor, regardless of what the
+        // UnifiedPush library discovers: the discovery query cannot list
+        // receivers that are not exported, and our internal one is app-private.
+        return distributors + Distributor(
+            context.packageName,
+            UnifiedPushConfig.INTERNAL_DISTRIBUTOR_NAME,
+        )
     }
 }
