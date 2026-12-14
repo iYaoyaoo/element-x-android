@@ -26,5 +26,5 @@ object UnifiedPushConfig {
      * ntfy server. No third party, no FCM, covers every Android brand.
      */
     const val INTERNAL_DISTRIBUTOR_NAME = "内置推送（自托管）"
-    const val INTERNAL_NTFY_BASE_URL = "https://im.iyaoyaoo.top/ntfy"
+    const val INTERNAL_NTFY_BASE_URL = "https://__IM_DOMAIN__/ntfy"
 }
