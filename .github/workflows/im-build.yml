@@ -1,0 +1,51 @@
+name: IM Build & Release
+
+# 手动触发 + 每周一自动跟随上游更新
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError -XX:+UseG1GC -Dkotlin.daemon.jvm.options=-Xmx4g
+      CI_GRADLE_ARG_PROPERTIES: --stacktrace
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      # 定时触发时，先把上游 element-hq 的最新 develop 合并进来
+      - name: Sync upstream
+        if: github.event_name == 'schedule'
+        run: |
+          git remote add upstream https://github.com/element-hq/element-x-android.git 2>/dev/null || true
+          git fetch upstream develop --no-tags
+          git merge upstream/develop --no-edit || echo "::warning::merge conflict, building current develop"
+
+      - name: Setup build environment
+        uses: ./.github/actions/setup-build
+        with:
+          free-disk-space: 'true'
+
+      - name: Build release APK
+        run: ./gradlew assembleGplayRelease $CI_GRADLE_ARG_PROPERTIES
+
+      - name: Release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: IM 客户端 build-${{ github.run_number }}
+          body: |
+            自动构建的 Element X（推送网关已指向自建 sygnal：im.iyaoyaoo.top）
+            安装后登录 im.iyaoyaoo.top 即可。
+          files: app/build/outputs/apk/gplay/release/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
