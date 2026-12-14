@@ -80,7 +80,9 @@ class InternalPushService : Service() {
     private fun connect(topic: String) {
         // ntfy 订阅端点格式：<topic>/ws（topic 在路径里，不是 ?topic= 参数）；
         // since 只接受 unix 时间戳/时长/all。首次连接不带 since，重连带上次时间戳续传。
-        var url = UnifiedPushConfig.INTERNAL_NTFY_BASE_URL + "/" + topic + "/ws"
+        // 基址从已保存的端点推导（https://<domain>），域名不进源码。
+        val base = endpoint.substringBefore("/ntfy/")
+        var url = base + "/ntfy/" + topic + "/ws"
         val lastTs = prefs().getLong(PREF_LAST_TS, 0L)
         if (lastTs > 0L) {
             url += "?since=" + lastTs
