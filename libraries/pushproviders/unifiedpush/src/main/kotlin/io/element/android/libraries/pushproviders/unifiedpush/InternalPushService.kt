@@ -18,16 +18,23 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.IOException
 
 /**
- * Foreground service holding a persistent WebSocket connection to our own ntfy
- * server, acting as the delivery leg of the internal UnifiedPush distributor.
+ * Foreground service holding a persistent connection to our own ntfy server,
+ * acting as the delivery leg of the internal UnifiedPush distributor.
+ *
+ * Two transports, exclusive (never both at once, so a message is never delivered twice):
+ *  - WebSocket  <base>/ntfy/<topic>/ws                      (primary, low latency)
+ *  - long poll  <base>/ntfy/<topic>/json?poll=1&since=<ts>   (fallback when the WS path is broken)
  *
  * Messages received on the device topic are re-broadcast with the standard
  * UnifiedPush connector MESSAGE action, so the whole existing Element X
@@ -35,9 +42,25 @@ import org.json.JSONObject
  */
 class InternalPushService : Service() {
     private var webSocket: WebSocket? = null
+    private var pollCall: Call? = null
     private var wsToken: String? = null
     private var currentTopic: String? = null
+
+    /** Consecutive WS failures with no successful handshake in between. */
+    private var wsFailures = 0
     private var retry = 0
+    private var mode: String = MODE_WS
+    private var lastFailureText: String = "-"
+
+    /**
+     * Bumped whenever we deliberately drop a socket: every listener callback carries
+     * the generation it was created with, so a cancel we asked for can never be
+     * reported back as a connection failure. Without this, cancelling a live socket
+     * on a repeated REGISTER surfaced as "连接失败[SocketException:-]" and the
+     * reconnect it scheduled then cancelled the next socket, i.e. a self-sustaining loop.
+     */
+    private var generation = 0
+
     private val handler = Handler(Looper.getMainLooper())
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -45,6 +68,13 @@ class InternalPushService : Service() {
         .readTimeout(java.time.Duration.ofSeconds(0))
         // 20s 心跳：检出半开连接（断网/切换网络后 TCP 假活），触发 onFailure 自动重连
         .pingInterval(java.time.Duration.ofSeconds(20))
+        .build()
+
+    // Long poll holds the request open briefly; keep a finite read timeout so a
+    // stalled TCP connection is detectable instead of hanging forever.
+    private val pollClient: OkHttpClient = client.newBuilder()
+        .readTimeout(java.time.Duration.ofSeconds(45))
+        .pingInterval(java.time.Duration.ofSeconds(0))
         .build()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -65,23 +95,36 @@ class InternalPushService : Service() {
             return START_NOT_STICKY
         }
         val topic = endpoint.substringAfterLast('/').substringBefore('?')
-        currentTopic = topic
         startForegroundInternal()
-        updateNotification("推送连接中…")
+        // Idempotent: REGISTER may be answered several times per app start, and a
+        // second connect() used to cancel() the live socket of the first one.
+        if (topic == currentTopic && (webSocket != null || pollCall != null)) {
+            return START_STICKY
+        }
+        currentTopic = topic
         handler.removeCallbacksAndMessages(null)
-        connect(topic)
+        dropWebSocket()
+        dropPoll()
+        retry = 0
+        wsFailures = 0
+        mode = MODE_WS
+        updateNotification("推送连接中…")
+        connectWs(topic)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        webSocket?.cancel()
-        webSocket = null
         handler.removeCallbacksAndMessages(null)
+        dropWebSocket()
+        dropPoll()
         super.onDestroy()
     }
 
-    private fun connect(topic: String) {
+    // ---------------------------------------------------------------- WebSocket
+
+    private fun connectWs(topic: String) {
         val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
+        if (webSocket != null) return
         // ntfy 订阅端点格式：<topic>/ws（topic 在路径里，不是 ?topic= 参数）；
         // since 只接受 unix 时间戳/时长/all。首次连接不带 since，重连带上次时间戳续传。
         // 基址从已保存的端点推导（https://<domain>），域名不进源码。
@@ -91,54 +134,178 @@ class InternalPushService : Service() {
         if (lastTs > 0L) {
             url += "?since=" + lastTs
         }
-        val request = Request.Builder().url(url).build()
-        webSocket?.cancel()
+        val myGen = ++generation
+        android.util.Log.i(TAG, "WS connect gen=" + myGen + " url=" + url)
         webSocket = client.newWebSocket(
-            request,
+            Request.Builder().url(url).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (myGen != generation) return
                     retry = 0
+                    wsFailures = 0
+                    // A pending reconnect must never fire while the socket is healthy.
+                    handler.removeCallbacksAndMessages(null)
                     updateNotification("推送已连接")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    try {
-                        val obj = JSONObject(text)
-                        if (obj.optString("event") != "message") return
-                        val body = obj.optString("message")
-                        if (body.isNullOrEmpty()) return
-                        obj.optLong("time").takeIf { it > 0 }?.let {
-                            prefs().edit().putLong(PREF_LAST_TS, it).apply()
-                        }
-                        val broadcastIntent = Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
-                            .setPackage(packageName)
-                            .putExtra(KeepInternalDistributor.EXTRA_TOKEN, wsToken)
-                            .putExtra(KeepInternalDistributor.EXTRA_BYTES_MESSAGE, body.toByteArray(Charsets.UTF_8))
-                        sendBroadcast(broadcastIntent)
-                    } catch (_: Exception) {
-                        // Ignore malformed lines, the stream keeps flowing.
-                    }
+                    if (myGen != generation) return
+                    deliver(text)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (myGen != generation) return
+                    this@InternalPushService.webSocket = null
                     val code = response?.code?.toString() ?: "-"
-                    updateNotification("连接失败[" + t.javaClass.simpleName + ":" + code + "]重试" + (retry + 1))
-                    android.util.Log.w("InternalPush", "WS onFailure: " + t, t)
-                    scheduleReconnect(topic)
+                    val detail = (t.message ?: "").take(48)
+                    lastFailureText = t.javaClass.simpleName +
+                        (if (detail.isEmpty()) "" else ":" + detail) + "|" + code
+                    wsFailures++
+                    android.util.Log.w(TAG, "WS onFailure(" + lastFailureText + ") gen=" + myGen, t)
+                    updateNotification("连接失败[" + lastFailureText + "]重试" + (retry + 1))
+                    if (wsFailures >= WS_FALLBACK_AFTER) {
+                        switchToPoll(topic)
+                    } else {
+                        scheduleWsReconnect(topic)
+                    }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    scheduleReconnect(topic)
+                    if (myGen != generation) return
+                    this@InternalPushService.webSocket = null
+                    android.util.Log.i(TAG, "WS closed code=" + code + " reason=" + reason)
+                    scheduleWsReconnect(topic)
                 }
             },
         )
     }
 
-    private fun scheduleReconnect(topic: String) {
+    private fun scheduleWsReconnect(topic: String) {
         retry = (retry + 1).coerceAtMost(6)
-        val delaySeconds = 5L shl retry
-        handler.postDelayed({ connect(topic) }, delaySeconds * 1000L)
+        // 1s 起步指数退避（上限 60s）：尽快自愈，也尽快把问题暴露出来
+        val delaySeconds = if (retry <= 3) (1L shl retry) else 60L
+        handler.postDelayed({ if (mode == MODE_WS) connectWs(topic) }, delaySeconds * 1000L)
     }
+
+    /** Cancel the socket on purpose; invalidate its callbacks first so it cannot report a failure. */
+    private fun dropWebSocket() {
+        val ws = webSocket
+        webSocket = null
+        generation++
+        ws?.cancel()
+    }
+
+    // ---------------------------------------------------------------- long poll
+
+    private fun switchToPoll(topic: String) {
+        if (mode == MODE_POLL) return
+        mode = MODE_POLL
+        android.util.Log.w(TAG, "WS 连续失败 " + wsFailures + " 次，切长轮询（" + lastFailureText + "）")
+        dropWebSocket()
+        retry = 0
+        updateNotification("WS 不通[" + lastFailureText + "]，改长轮询")
+        pollOnce(topic)
+    }
+
+    private fun pollOnce(topic: String) {
+        if (mode != MODE_POLL) return
+        val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
+        if (pollCall != null) return
+        val base = endpoint.substringBefore("/ntfy/")
+        var url = base + "/ntfy/" + topic + "/json?poll=1"
+        val lastTs = prefs().getLong(PREF_LAST_TS, 0L)
+        if (lastTs > 0L) {
+            url += "&since=" + lastTs
+        }
+        val call = pollClient.newCall(Request.Builder().url(url).build())
+        pollCall = call
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (pollCall !== call) return
+                    pollCall = null
+                    retry = (retry + 1).coerceAtMost(6)
+                    updateNotification("轮询失败[" + e.javaClass.simpleName + "]重试" + retry)
+                    android.util.Log.w(TAG, "poll onFailure", e)
+                    handler.postDelayed({ pollOnce(topic) }, backoffMs())
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (pollCall !== call) {
+                        response.close()
+                        return
+                    }
+                    pollCall = null
+                    var failed = false
+                    var gotMessage = false
+                    try {
+                        response.use { r ->
+                            if (r.isSuccessful) {
+                                val body = r.body?.string() ?: ""
+                                body.lineSequence().forEach { line ->
+                                    if (line.isNotBlank() && deliver(line)) gotMessage = true
+                                }
+                                if (!gotMessage) {
+                                    updateNotification("轮询已连接")
+                                }
+                            } else {
+                                failed = true
+                                retry = (retry + 1).coerceAtMost(6)
+                                // HTTP 层错误是另一类问题（鉴权/路径），必须在通知里看得见
+                                updateNotification("轮询失败[HTTP " + r.code + "]重试" + retry)
+                                android.util.Log.w(TAG, "poll HTTP " + r.code)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        failed = true
+                        retry = (retry + 1).coerceAtMost(6)
+                        updateNotification("轮询失败[" + e.javaClass.simpleName + "]重试" + retry)
+                        android.util.Log.w(TAG, "poll read failed", e)
+                    }
+                    handler.postDelayed({ pollOnce(topic) }, if (failed) backoffMs() else POLL_IDLE_MS)
+                }
+            },
+        )
+    }
+
+    private fun dropPoll() {
+        val call = pollCall
+        pollCall = null
+        call?.cancel()
+    }
+
+    private fun backoffMs(): Long {
+        val seconds = if (retry <= 3) (1L shl retry) else 60L
+        return seconds * 1000L
+    }
+
+    // ---------------------------------------------------------------- delivery
+
+    /** @return true when the line carried a message we broadcast. */
+    private fun deliver(text: String): Boolean {
+        return try {
+            val obj = JSONObject(text)
+            // /ws lines carry event=message; /json lines have no event field at all.
+            val event = obj.optString("event")
+            if (event.isNotEmpty() && event != "message") return false
+            val body = obj.optString("message")
+            if (body.isEmpty()) return false
+            obj.optLong("time").takeIf { it > 0 }?.let {
+                prefs().edit().putLong(PREF_LAST_TS, it).apply()
+            }
+            val broadcastIntent = Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
+                .setPackage(packageName)
+                .putExtra(KeepInternalDistributor.EXTRA_TOKEN, wsToken)
+                .putExtra(KeepInternalDistributor.EXTRA_BYTES_MESSAGE, body.toByteArray(Charsets.UTF_8))
+            sendBroadcast(broadcastIntent)
+            true
+        } catch (_: Exception) {
+            // Ignore malformed lines, the stream keeps flowing.
+            false
+        }
+    }
+
+    // ---------------------------------------------------------------- plumbing
 
     private fun updateNotification(text: String) {
         try {
@@ -182,6 +349,14 @@ class InternalPushService : Service() {
         const val PREF_LAST_TS = "last_message_ts"
         const val NOTIFICATION_ID = 4201
 
+        private const val TAG = "InternalPush"
+        private const val MODE_WS = "ws"
+        private const val MODE_POLL = "poll"
+
+        /** After this many consecutive failed handshakes the WS path is assumed broken. */
+        private const val WS_FALLBACK_AFTER = 2
+        private const val POLL_IDLE_MS = 3000L
+
         fun start(context: android.content.Context, token: String) {
             val intent = Intent(context, InternalPushService::class.java)
                 .putExtra(KeepInternalDistributor.EXTRA_TOKEN, token)
@@ -194,7 +369,7 @@ class InternalPushService : Service() {
             } catch (e: Exception) {
                 // 后台启动 FGS 可能被系统拒绝（Android 12+ 限制）；
                 // START_STICKY 与下次 App 前台时 KeepInternalDistributor 的 REGISTER 会再触发。
-                android.util.Log.w("InternalPush", "start service deferred: " + e.javaClass.simpleName)
+                android.util.Log.w(TAG, "start service deferred: " + e.javaClass.simpleName)
             }
         }
     }
