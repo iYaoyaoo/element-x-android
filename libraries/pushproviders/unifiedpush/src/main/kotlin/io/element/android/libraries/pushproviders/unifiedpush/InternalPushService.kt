@@ -34,7 +34,7 @@ import java.io.IOException
  *
  * Two transports, exclusive (never both at once, so a message is never delivered twice):
  *  - WebSocket  <base>/ntfy/<topic>/ws                      (primary, low latency)
- *  - long poll  <base>/ntfy/<topic>/json?poll=1&since=<ts>   (fallback when the WS path is broken)
+ *  - long poll  <base>/ntfy/<topic>/json?poll=1&since=<id>   (fallback when the WS path is broken)
  *
  * Messages received on the device topic are re-broadcast with the standard
  * UnifiedPush connector MESSAGE action, so the whole existing Element X
@@ -126,13 +126,13 @@ class InternalPushService : Service() {
         val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
         if (webSocket != null) return
         // ntfy 订阅端点格式：<topic>/ws（topic 在路径里，不是 ?topic= 参数）；
-        // since 只接受 unix 时间戳/时长/all。首次连接不带 since，重连带上次时间戳续传。
+        // since 用消息 id（排他）或时间戳。首次连接不带 since，重连带游标续传。
         // 基址从已保存的端点推导（https://<domain>），域名不进源码。
         val base = endpoint.substringBefore("/ntfy/")
         var url = base + "/ntfy/" + topic + "/ws"
-        val lastTs = prefs().getLong(PREF_LAST_TS, 0L)
-        if (lastTs > 0L) {
-            url += "?since=" + lastTs
+        val cursor = PushCursor.sinceParam(this)
+        if (!cursor.isNullOrEmpty()) {
+            url += "?since=" + cursor
         }
         val myGen = ++generation
         android.util.Log.i(TAG, "WS connect gen=" + myGen + " url=" + url)
@@ -213,9 +213,9 @@ class InternalPushService : Service() {
         if (pollCall != null) return
         val base = endpoint.substringBefore("/ntfy/")
         var url = base + "/ntfy/" + topic + "/json?poll=1"
-        val lastTs = prefs().getLong(PREF_LAST_TS, 0L)
-        if (lastTs > 0L) {
-            url += "&since=" + lastTs
+        val cursor = PushCursor.sinceParam(this)
+        if (!cursor.isNullOrEmpty()) {
+            url += "&since=" + cursor
         }
         val call = pollClient.newCall(Request.Builder().url(url).build())
         pollCall = call
@@ -236,33 +236,36 @@ class InternalPushService : Service() {
                         return
                     }
                     pollCall = null
-                    var failed = false
-                    var gotMessage = false
+                    var delayMs = POLL_IDLE_MS
                     try {
                         response.use { r ->
                             if (r.isSuccessful) {
                                 val body = r.body?.string() ?: ""
                                 body.lineSequence().forEach { line ->
-                                    if (line.isNotBlank() && deliver(line)) gotMessage = true
+                                    if (line.isNotBlank()) deliver(line)
                                 }
-                                if (!gotMessage) {
-                                    updateNotification("轮询已连接")
-                                }
+                                retry = 0
+                                // 不管这批有没有新消息，都刷新状态文案（否则 429 的旧文案会一直挂着）
+                                updateNotification("轮询已连接")
                             } else {
-                                failed = true
                                 retry = (retry + 1).coerceAtMost(6)
-                                // HTTP 层错误是另一类问题（鉴权/路径），必须在通知里看得见
+                                // 429 等带 Retry-After：按服务端要求的间隔退避，别撞限流
+                                val retryAfterMs = r.header("Retry-After")
+                                    ?.toLongOrNull()
+                                    ?.coerceIn(1L, 600L)
+                                    ?.times(1000L) ?: 0L
+                                delayMs = maxOf(backoffMs(), retryAfterMs)
                                 updateNotification("轮询失败[HTTP " + r.code + "]重试" + retry)
-                                android.util.Log.w(TAG, "poll HTTP " + r.code)
+                                android.util.Log.w(TAG, "poll HTTP " + r.code + " retryAfterMs=" + delayMs)
                             }
                         }
                     } catch (e: Exception) {
-                        failed = true
                         retry = (retry + 1).coerceAtMost(6)
+                        delayMs = backoffMs()
                         updateNotification("轮询失败[" + e.javaClass.simpleName + "]重试" + retry)
                         android.util.Log.w(TAG, "poll read failed", e)
                     }
-                    handler.postDelayed({ pollOnce(topic) }, if (failed) backoffMs() else POLL_IDLE_MS)
+                    handler.postDelayed({ pollOnce(topic) }, delayMs)
                 }
             },
         )
@@ -281,7 +284,7 @@ class InternalPushService : Service() {
 
     // ---------------------------------------------------------------- delivery
 
-    /** @return true when the line carried a message we broadcast. */
+    /** @return true when the line carried a new message we broadcast. */
     private fun deliver(text: String): Boolean {
         return try {
             val obj = JSONObject(text)
@@ -290,9 +293,10 @@ class InternalPushService : Service() {
             if (event.isNotEmpty() && event != "message") return false
             val body = obj.optString("message")
             if (body.isEmpty()) return false
-            obj.optLong("time").takeIf { it > 0 }?.let {
-                prefs().edit().putLong(PREF_LAST_TS, it).apply()
-            }
+            val id = obj.optString("id").ifEmpty { null }
+            val time = obj.optLong("time")
+            // 统一游标去重：同一条消息（同 id）无论被 WS / 轮询 / 兜底 重复拉到，只投递一次
+            if (!PushCursor.accept(this, id, time)) return false
             val broadcastIntent = Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
                 .setPackage(packageName)
                 .putExtra(KeepInternalDistributor.EXTRA_TOKEN, wsToken)
@@ -355,7 +359,7 @@ class InternalPushService : Service() {
 
         /** After this many consecutive failed handshakes the WS path is assumed broken. */
         private const val WS_FALLBACK_AFTER = 2
-        private const val POLL_IDLE_MS = 3000L
+        private const val POLL_IDLE_MS = 5000L
 
         fun start(context: android.content.Context, token: String) {
             val intent = Intent(context, InternalPushService::class.java)
