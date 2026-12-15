@@ -53,6 +53,8 @@ class KeepInternalDistributor : BroadcastReceiver() {
                     .apply()
                 // Start the foreground service holding the WebSocket connection.
                 InternalPushService.start(context, token)
+                // 兜底：WS 被系统杀掉后由 JobScheduler 每 ≥15 分钟补拉 ntfy 缓存（PushFallbackJobService）
+                PushFallbackJobService.schedule(context)
                 // Answer the registration with the standard connector NEW_ENDPOINT action.
                 val answer = Intent(ACTION_CONNECTOR_NEW_ENDPOINT)
                     .setPackage(context.packageName)
