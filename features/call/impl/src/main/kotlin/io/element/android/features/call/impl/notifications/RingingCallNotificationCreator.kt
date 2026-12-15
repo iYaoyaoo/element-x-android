@@ -8,10 +8,12 @@
 package io.element.android.features.call.impl.notifications
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntentCompat
@@ -150,30 +152,61 @@ class RingingCallNotificationCreator(
             false
         )
 
-        return NotificationCompat.Builder(context, notificationChannelId)
-            .setSmallIcon(CommonDrawables.ic_notification)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setStyle(
-                NotificationCompat.CallStyle
-                    .forIncomingCall(caller, declineIntent, answerIntent)
-                    .setIsVideo(!audioOnly)
-            )
-            .addPerson(caller)
-            .setAutoCancel(true)
-            .setWhen(timestamp)
-            .setOngoing(true)
-            .setShowWhen(false)
-            // If textContent is null, the content text is set by the style (will be "Incoming call")
-            .setContentText(textContent)
-            .setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioManager.STREAM_RING)
-            .setTimeoutAfter(ElementCallConfig.RINGING_CALL_DURATION_SECONDS.seconds.inWholeMilliseconds)
-            .setContentIntent(answerIntent)
-            .setDeleteIntent(declineIntent)
-            .setFullScreenIntent(fullScreenIntent, true)
-            .build()
-            .apply {
-                flags = flags.or(Notification.FLAG_INSISTENT)
-            }
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val canUseFullScreenIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            notificationManager.canUseFullScreenIntent()
+        } else {
+            true
+        }
+
+        val notification = if (canUseFullScreenIntent) {
+            NotificationCompat.Builder(context, notificationChannelId)
+                .setSmallIcon(CommonDrawables.ic_notification)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setStyle(
+                    NotificationCompat.CallStyle
+                        .forIncomingCall(caller, declineIntent, answerIntent)
+                        .setIsVideo(!audioOnly)
+                )
+                .addPerson(caller)
+                .setAutoCancel(true)
+                .setWhen(timestamp)
+                .setOngoing(true)
+                .setShowWhen(false)
+                // If textContent is null, the content text is set by the style (will be "Incoming call")
+                .setContentText(textContent)
+                .setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioManager.STREAM_RING)
+                .setTimeoutAfter(ElementCallConfig.RINGING_CALL_DURATION_SECONDS.seconds.inWholeMilliseconds)
+                .setContentIntent(answerIntent)
+                .setDeleteIntent(declineIntent)
+                .setFullScreenIntent(fullScreenIntent, true)
+                .build()
+        } else {
+            // Android 14+ 未授予「全屏通知」权限时，系统会拒收 CallStyle 通知并抛
+            // IllegalArgumentException（"CallStyle notifications must be for a foreground service
+            // or user initiated job or use a fullScreenIntent"），连铃声/横幅都没有。
+            // 退化成普通高优先级通知：同一「响铃通话」渠道 + FLAG_INSISTENT 持续响铃，
+            // 点开仍进入 IncomingCallActivity；授予全屏通知权限后自动回到 CallStyle 全屏来电。
+            NotificationCompat.Builder(context, notificationChannelId)
+                .setSmallIcon(CommonDrawables.ic_notification)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .addPerson(caller)
+                .setContentTitle(caller.name)
+                .setContentText(textContent ?: "")
+                .setAutoCancel(true)
+                .setWhen(timestamp)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioManager.STREAM_RING)
+                .setTimeoutAfter(ElementCallConfig.RINGING_CALL_DURATION_SECONDS.seconds.inWholeMilliseconds)
+                .setContentIntent(answerIntent)
+                .setDeleteIntent(declineIntent)
+                .build()
+        }
+        return notification.apply {
+            flags = flags.or(Notification.FLAG_INSISTENT)
+        }
     }
 }
