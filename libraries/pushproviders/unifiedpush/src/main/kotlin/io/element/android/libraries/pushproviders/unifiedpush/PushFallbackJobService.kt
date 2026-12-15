@@ -21,7 +21,11 @@ import org.json.JSONObject
 
 /**
  * 兜底通道：InternalPushService（WS）被系统杀掉后，JobScheduler 每 ≥15 分钟唤醒本服务，
- * 用 since=<lastTs> 拉一次 ntfy 缓存（/ntfy/<topic>/json?poll=1），把离线期间的推送补成通知。
+ * 用 since=<上次收到的消息 id> 拉一次 ntfy 缓存（/ntfy/<topic>/json?poll=1），把离线期间的推送补成通知。
+ *
+ * 与 InternalPushService 共用 PushCursor：
+ *  - 游标优选用消息 id（ntfy 的 since=<时间戳> 含边界，会把最后一条反复重发）
+ *  - 同 id 只投递一次，避免与前台服务/轮询重复通知
  *
  * 只用框架 API（android.app.job），不依赖 WorkManager；setPersisted(true) + RECEIVE_BOOT_COMPLETED
  * 让任务在重启后由系统恢复。
@@ -49,8 +53,8 @@ class PushFallbackJobService : JobService() {
         val topic = endpoint.substringAfterLast('/').substringBefore('?')
         val base = endpoint.substringBefore("/ntfy/")
         var url = base + "/ntfy/" + topic + "/json?poll=1"
-        val lastTs = prefs.getLong(InternalPushService.PREF_LAST_TS, 0L)
-        if (lastTs > 0L) url += "&since=" + lastTs
+        val cursor = PushCursor.sinceParam(this)
+        if (!cursor.isNullOrEmpty()) url += "&since=" + cursor
 
         val client = OkHttpClient.Builder()
             .connectTimeout(java.time.Duration.ofSeconds(10))
@@ -69,9 +73,8 @@ class PushFallbackJobService : JobService() {
                 if (event.isNotEmpty() && event != "message") continue
                 val body = obj.optString("message")
                 if (body.isEmpty()) continue
-                obj.optLong("time").takeIf { it > 0L }?.let {
-                    prefs.edit().putLong(InternalPushService.PREF_LAST_TS, it).apply()
-                }
+                val id = obj.optString("id").ifEmpty { null }
+                if (!PushCursor.accept(this, id, obj.optLong("time"))) continue
                 sendBroadcast(
                     Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
                         .setPackage(packageName)
