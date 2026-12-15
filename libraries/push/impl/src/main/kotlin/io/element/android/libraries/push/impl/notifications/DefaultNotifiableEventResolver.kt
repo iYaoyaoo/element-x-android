@@ -206,7 +206,7 @@ class DefaultNotifiableEventResolver(
                     roomId = roomId,
                     eventId = eventId,
                     threadId = threadId.takeIf { featureFlagService.isFeatureEnabled(FeatureFlags.Threads) },
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                     timestamp = this.timestamp,
                     senderDisambiguatedDisplayName = senderDisambiguatedDisplayName,
                     body = messageBody,
@@ -230,7 +230,7 @@ class DefaultNotifiableEventResolver(
                     editedEventId = null,
                     canBeReplaced = true,
                     roomName = roomDisplayName,
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                     timestamp = this.timestamp,
                     soundName = null,
                     isRedacted = false,
@@ -259,7 +259,7 @@ class DefaultNotifiableEventResolver(
                     senderId = content.senderId,
                     roomId = roomId,
                     eventId = eventId,
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                     timestamp = this.timestamp,
                     senderDisambiguatedDisplayName = getDisambiguatedDisplayName(content.senderId),
                     body = stringProvider.getString(CommonStrings.common_unsupported_call),
@@ -291,7 +291,7 @@ class DefaultNotifiableEventResolver(
                     senderId = content.senderId,
                     roomId = roomId,
                     eventId = eventId,
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                     timestamp = this.timestamp,
                     senderDisambiguatedDisplayName = getDisambiguatedDisplayName(content.senderId),
                     body = stringProvider.getString(CommonStrings.common_poll_summary, content.question),
@@ -315,7 +315,7 @@ class DefaultNotifiableEventResolver(
                     roomId = roomId,
                     eventId = eventId,
                     cause = "Unable to decrypt event content",
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                 )
                 ResolvedPushEvent.Event(fallbackNotifiableEvent)
             }
@@ -346,7 +346,7 @@ class DefaultNotifiableEventResolver(
                         senderId = content.userId,
                         roomId = roomId,
                         eventId = eventId,
-                        noisy = isNoisy,
+                        noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                         timestamp = this.timestamp,
                         senderDisambiguatedDisplayName = getDisambiguatedDisplayName(content.userId),
                         body = stringProvider.getString(R.string.notification_knock_request_body),
@@ -372,7 +372,7 @@ class DefaultNotifiableEventResolver(
                     senderId = content.senderId,
                     roomId = roomId,
                     eventId = eventId,
-                    noisy = isNoisy,
+                    noisy = true, // 个人 IM：所有消息通知都走「嘈杂/正常」渠道（默认 push rules 对非 DM 房间不带 sound，否则落静默通道）
                     timestamp = this.timestamp,
                     senderDisambiguatedDisplayName = getDisambiguatedDisplayName(content.senderId),
                     body = stringProvider.getString(R.string.notification_live_location_started_body),
