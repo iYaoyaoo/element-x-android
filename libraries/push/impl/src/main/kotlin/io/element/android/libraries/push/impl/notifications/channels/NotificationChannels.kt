@@ -44,7 +44,7 @@ import timber.log.Timber
  * IDs for channels
  * ========================================================================================== */
 internal const val SILENT_NOTIFICATION_CHANNEL_ID = "DEFAULT_SILENT_NOTIFICATION_CHANNEL_ID_V2"
-internal const val NOISY_NOTIFICATION_CHANNEL_ID_BASE = "DEFAULT_NOISY_NOTIFICATION_CHANNEL_ID_V2"
+internal const val NOISY_NOTIFICATION_CHANNEL_ID_BASE = "DEFAULT_NOISY_NOTIFICATION_CHANNEL_ID_V3"
 internal const val CALL_NOTIFICATION_CHANNEL_ID = "CALL_NOTIFICATION_CHANNEL_ID_V3"
 internal const val RINGING_CALL_NOTIFICATION_CHANNEL_ID_BASE = "RINGING_CALL_NOTIFICATION_CHANNEL_ID"
 
@@ -145,7 +145,10 @@ class DefaultNotificationChannels(
         for (channel in notificationManager.notificationChannels) {
             val channelId = channel.id
             val legacyBaseName = "DEFAULT_NOISY_NOTIFICATION_CHANNEL_ID_BASE"
-            if (channelId.startsWith(legacyBaseName)) {
+            // V2 是 IMPORTANCE_DEFAULT 时代的有声渠道（不会弹窗）；升到 V3 后清掉旧渠道
+            if (channelId.startsWith(legacyBaseName) ||
+                channelId.startsWith("DEFAULT_NOISY_NOTIFICATION_CHANNEL_ID_V2")
+            ) {
                 notificationManager.deleteNotificationChannel(channelId)
             }
         }
@@ -165,7 +168,7 @@ class DefaultNotificationChannels(
         deleteStaleVersionedChannels(NOISY_NOTIFICATION_CHANNEL_ID_BASE, currentNoisyChannelId)
         deleteStaleVersionedChannels(RINGING_CALL_NOTIFICATION_CHANNEL_ID_BASE, currentRingingCallChannelId)
 
-        // Default notification importance: shows everywhere, makes noise, but does not visually intrude.
+        // High importance: heads-up (pops on screen) + sound + vibration, like a normal IM app.
         val noisySoundUri = resolveNoisySoundUri(config.messageSound)
         grantSoundUriToSystem(noisySoundUri)
         notificationManager.createNotificationChannel(
@@ -217,7 +220,7 @@ class DefaultNotificationChannels(
     }
 
     private fun buildNoisyChannel(channelId: String, soundUri: Uri?, accentColor: Int): NotificationChannelCompat {
-        val builder = NotificationChannelCompat.Builder(channelId, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+        val builder = NotificationChannelCompat.Builder(channelId, NotificationManagerCompat.IMPORTANCE_HIGH)
             .setName(stringProvider.getString(R.string.notification_channel_noisy).ifEmpty { "Noisy notifications" })
             .setDescription(stringProvider.getString(R.string.notification_channel_noisy))
             .setVibrationEnabled(true)
