@@ -90,7 +90,9 @@ class DefaultCallNotificationEventResolver(
         }.getOrDefault(false)
 
         notificationData.run {
-            if (content.type == RtcNotificationType.RING && isRoomCallActive && !forceNotify) {
+            // 不再要求 roomInfoFlow 3 秒内刷新出 hasRoomCall：后台推送处理时 sync 往往还没跑起来，
+            // 超时会降级成普通消息通知（只响一声）。只要 Rust 侧判为 RING 且未 forceNotify，就走来电响铃。
+            if (content.type == RtcNotificationType.RING && !forceNotify) {
                 Timber.d("Ringing call notification intent ${content.callIntent} in room $roomId")
                 NotifiableRingingCallEvent(
                     sessionId = sessionId,
