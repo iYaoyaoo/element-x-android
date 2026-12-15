@@ -42,6 +42,9 @@
             </intent-filter>
         </receiver>
         <service
+            android:name=".PushFallbackJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
             android:name=".InternalPushService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
