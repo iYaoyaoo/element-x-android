@@ -47,7 +47,7 @@ internal fun EnterpriseService.bugReportHttpUrlFlow(sessionId: SessionId?): Flow
     return bugReportUrlFlow(sessionId)
         .map { bugReportUrl ->
             when (bugReportUrl) {
-                is BugReportUrl.Custom -> bugReportUrl.url
+                is BugReportUrl.Custom -> bugReportUrl.url.toHttpUrl()
                 BugReportUrl.Disabled -> null
                 BugReportUrl.UseDefault -> {
                     // IM-CtPro：默认上报地址按当前登录会话的 homeserver 域名动态推导，
@@ -59,5 +59,4 @@ internal fun EnterpriseService.bugReportHttpUrlFlow(sessionId: SessionId?): Flow
                 }
             }
         }
-        .map { it?.toHttpUrl() }
 }
