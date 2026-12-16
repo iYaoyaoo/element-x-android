@@ -57,9 +57,10 @@ android {
         }
         manifestPlaceholders["elementMobileLinkPath"] = elementMobileLinkPath
 
-        // Keep abiFilter for the universalApk
+        // IM-CtPro：只保留 arm64-v8a（与下方 splits.abi.include 保持一致，
+        // 否则 AGP 会报 "Conflicting configuration: ... in ndk abiFilters"）。
         ndk {
-            abiFilters += listOf("armeabi-v7a", "x86", "arm64-v8a", "x86_64")
+            abiFilters += listOf("arm64-v8a")
         }
 
         // Ref: https://developer.android.com/studio/build/configure-apk-splits.html#configure-abi-split
