@@ -1,45 +1,56 @@
-# Element X Android（自托管定制版）
+# IM-CtPro（Element X Android 自托管定制版）
 
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
-为自托管 Matrix 中继 **`<your-im-domain>`**（Continuwuity 26.11.1）定制，仅面向该服务器的用户。
+应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
+
+当前版本：**v1.0.0**（`versionName = 1.0.0`，`versionCode` 基值 `21_000_000`，arm64 APK 实际 `210_000_002`）。
 
 ## 本 fork 相对上游的改动
 
 | # | 改动 | 位置 | 目的 |
 |---|---|---|---|
-| 1 | 推送网关指向自建（原硬编码 matrix.org） | `libraries/pushproviders/firebase/FirebaseConfig.kt` | FCM 备用路线走自建 sygnal |
-| 2 | **内置 UnifiedPush 分发器** | `libraries/pushproviders/unifiedpush/`（`InternalPushService` / `KeepInternalDistributor`） | App 自带推送引擎：前台 WS 直连自托管 ntfy，不依赖 Google/厂商/第三方，一个 App 覆盖所有安卓品牌 |
-| 3 | 移除 Firebase 推送提供者 | `plugins/src/main/kotlin/config/BuildTimeConfig.kt`（`PUSH_CONFIG_INCLUDE_FIREBASE=false`） | UnifiedPush 成为唯一推送路径，用户零配置 |
-| 4 | 签名 keystore | `app/signature/debug.keystore` | release 构建直接可安装（签名固定，可覆盖升级） |
-| 5 | 构建与发布管线 | `.github/workflows/im-build.yml` | 手动触发 + 每周合并上游 develop + 自动构建 `assembleGplayRelease` 并发布到 Releases；上游自带的其余 workflow 已全部禁用（依赖上游私有密钥必失败，且 sync 类会覆盖本仓库修改） |
+| 1 | 应用名 **IM-CtPro** | `plugins/src/main/kotlin/config/BuildTimeConfig.kt`（`APPLICATION_NAME`） | 桌面标签、最近任务、通知与「关于」页显示 IM-CtPro |
+| 2 | **自有版本号**（脱钩上游 CalVer） | `plugins/src/main/kotlin/Versions.kt` | `VERSION_NAME` 主.次.修订人工递增；`VERSION_CODE` 从 `21_000_000` 起每次发版 +1（APK 实际 = 基值 × 10 + ABI 码，arm64=2）；保证单调递增可覆盖安装 |
+| 3 | **内置 UnifiedPush 分发器** | `libraries/pushproviders/unifiedpush/`（`InternalPushService` / `KeepInternalDistributor` / `PushCursor` / `PushFallbackJobService` / `UnifiedPushConfig` / `UnifiedPushDistributorProvider`） | App 自带推送引擎：前景 WS 直连自托管 ntfy（8443）+ 5s 长轮询回退 + 15min JobScheduler 兜底，消息 id 游标去重；不依赖 Google/厂商/第三方 |
+| 4 | 前台服务适配 Android 15+ | `AndroidManifest.xml` / `InternalPushService.kt` | API 34+ 用 `remoteMessaging` 前台类型（`FOREGROUND_SERVICE_REMOTE_MESSAGING`，无 `dataSync` 的 6h/24h 配额），API 29–33 保留 `dataSync`；`onTimeout→stopSelf`、`startForeground` 异常兜底，避免「屡次停止运行」 |
+| 5 | 移除 Firebase / sygnal 路线 | `BuildTimeConfig.kt`（`PUSH_CONFIG_INCLUDE_FIREBASE=false`）、`FirebaseConfig.kt` | UnifiedPush 是唯一推送路径，用户零配置 |
+| 6 | 消息通知 / 来电修复 | `NotificationChannels.kt` / `DefaultNotifiableEventResolver.kt` / `CallNotificationEventResolver.kt` / `RingingCallNotificationCreator.kt` | 消息统一 `noisy=true`（HIGH 响铃+弹窗）；来电判定去 3s 门，无全屏权限时 CallStyle 降级为高优先级长铃通知 |
+| 7 | 签名 keystore | `app/signature/debug.keystore` | release 构建直接可安装（签名固定，同签名覆盖升级保留登录态） |
+| 8 | **单 APK 构建** | `app/build.gradle.kts`（ABI splits 仅 `arm64-v8a`，不产 universal/x86/32 位包）+ `.github/workflows/im-build.yml` | 每次构建只产出一个 `app-gplay-arm64-v8a-release.apk`，省构建与上传时间 |
+| 9 | 构建与发布管线 | `.github/workflows/im-build.yml` | 手动触发 + 每周合并上游 develop + 自动构建并发布为 **预发布（prerelease）** Release；上游其余 workflow 已禁用 |
 
-上游的其余功能（音视频、加密、UI 等）未改动，跟随上游版本号。
+上游的其余功能（音视频、加密、UI 等）未改动。
 
 ## 下载安装
 
-在 **Releases** 页下载 APK（推荐 `app-gplay-arm64-v8a-release.apk`，其他机型选 `universal`）。
+- 在 **Releases** 页下载唯一附件 **`app-gplay-arm64-v8a-release.apk`**（arm64-v8a，Android 7.0+ / minSdk 24）。
+- 安装后登录：**「使用其他服务器」→ `<your-im-domain>`**。
+- 同签名覆盖安装即可升级，登录态与本地数据保留；每次构建均为预发布（prerelease），版本号见 Release 说明与 App「设置 → 关于」。
 
-安装后登录：**「使用其他服务器」→ `<your-im-domain>`**。
-
-## 推送如何工作（见通知设置 → 分发器 → 「内置推送（自托管）」）
+## 推送如何工作（通知设置 → 分发器 → 「内置推送（自托管）」）
 
 ```
-手机 App（内置前台服务，WS 常驻） ←→ 自托管 ntfy ←→ 自托管 homeserver
+手机 App（内置前台服务，WS 常驻 :8443） ←→ 自托管 ntfy ←→ 自托管 homeserver
 ```
 
-- 收到消息后由 App 内部按 UnifiedPush 协议处理，通知链路与官方一致
-- 国产系统请给 App 三件套：自启动 + 省电无限制 + 锁定任务卡；通知栏的常驻「推送连接保持中」条目即引擎状态
-- 服务器侧配套：ntfy + pushgw（推送网关）、sygnal + mihomo（FCM 备用）——见自托管部署仓库，不在本仓库
+- 收到消息后由 App 内部按 UnifiedPush 协议处理，通知链路与官方一致。
+- 国产系统请给 App 三件套：自启动 + 省电无限制 + 锁定任务卡；通知栏常驻「推送已连接」条目即引擎状态。
+- 服务器侧只需 **ntfy + pushgw**（推送端点与 LiveKit 信令都走 8443，443 未备案会被 RST）；sygnal / mihomo / FCM 已下线，不再使用。
+- 兜底：WS 被系统杀掉时，5s 长轮询与 15 分钟 JobScheduler 兜底会用同一消息 id 游标补拉。
+
+## 版本规则
+
+- `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.0**。
+- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2）。新版本号必须大于旧版才能覆盖安装。
 
 ## 构建
 
-- 自动：GitHub Actions（`im-build.yml`）触发即构建并发布 Releases
-- 本地：与上游相同 `./gradlew assembleGplayRelease`（需 JDK 21）
+- 自动：GitHub Actions `im-build.yml`，`workflow_dispatch` 触发即构建，只打 arm64-v8a，发布预发布 Release（tag `build-N`，附件 `app-gplay-arm64-v8a-release.apk`）。
+- 本地：`./gradlew assembleGplayRelease`（需 JDK 21），产物 `app/build/outputs/apk/gplay/release/app-gplay-arm64-v8a-release.apk`。
 
 ## 跟随上游
 
-`im-build.yml` 的定时任务会合并 `element-hq/element-x-android` 的 develop；
-与 fork 改动冲突时以本仓库为准（上游的 sync 类 workflow 已禁用，不会覆盖）。
+`im-build.yml` 的定时任务会合并 `element-hq/element-x-android` 的 develop；与 fork 改动冲突时以本仓库为准（上游的 sync 类 workflow 已禁用，不会覆盖）。`Versions.kt`、`BuildTimeConfig.kt`、`app/build.gradle.kts` 已被本 fork 修改，上游若改动这些文件，周一自动合并可能冲突，需手工处理。
 
 ## 许可
 

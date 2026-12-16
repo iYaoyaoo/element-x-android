@@ -77,10 +77,10 @@ android {
                 reset()
 
                 if (!buildingAppBundle) {
-                    // Specifies a list of ABIs that Gradle should create APKs for.
-                    include("armeabi-v7a", "x86", "arm64-v8a", "x86_64")
-                    // Generate a universal APK that includes all ABIs, so user who installs from CI tool can use this one by default.
-                    isUniversalApk = true
+                    // IM-CtPro：只打 arm64-v8a 一个 APK（不生成 universal / x86 / 32 位包），
+                    // 预发布每次只产出一个文件，省构建与上传时间。
+                    include("arm64-v8a")
+                    isUniversalApk = false
                 }
             }
         }

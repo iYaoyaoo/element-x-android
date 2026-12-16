@@ -10,52 +10,17 @@ import org.gradle.api.JavaVersion
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 /**
- * Version codes are quite sensitive, because there is a mix between bundle and APKs.
- * Max versionCode allowed by the PlayStore (for information):
- * 2_100_000_000
+ * IM-CtPro 自有版本号（与上游 Element X 的 CalVer 脱钩，fork 自维护）。
  *
- * Also note that the versionCode is multiplied by 10 in app/build.gradle.kts:
- * ```
- * output.versionCode.set((output.versionCode.orNull ?: 0) * 10 + abiCode)
- * ```
- * We are using a CalVer-like approach to version the application. The version code is calculated as follows:
- * - 2 digits for the year
- * - 2 digits for the month
- * - 1 (or 2) digits for the release number
- * Note that the version codes need to be greater than the ones calculated for the previous releases, so we use
- * year on 4 digits for this internal value.
- * So for instance, the first release of Jan 2025 will have:
- * - the version name: 25.01.0
- * - the version code: 20250100a (202_501_00a) where `a` stands for the architecture code
+ * 规则：
+ *  - VERSION_NAME：主.次.修订（语义化），按开发进度人工递增；当前 1.0.0（build-25 起）。
+ *  - VERSION_CODE：内部单调递增序号，从 21_000_000 起步，每次发版 +1。
+ *    app/build.gradle.kts 会把它乘以 10 再加 ABI 码（arm64-v8a=2），
+ *    因此 arm64 APK 实际 versionCode = 210_000_002，必须始终大于上一版才能覆盖安装。
  */
-
-/**
- * Year of the version on 2 digits.
- * Do not update this value. it is updated by the release script.
- */
-private const val versionYear = 26
-
-/**
- * Month of the version on 2 digits. Value must be in [1,12].
- * Do not update this value. it is updated by the release script.
- */
-private const val versionMonth = 12
-
-/**
- * Release number in the month. Value must be in [0,99].
- * Do not update this value. it is updated by the release script.
- */
-private const val versionReleaseNumber = 0
-
 object Versions {
-    /**
-     * Base version code that will be set in the Android Manifest.
-     * The value will be modified at build time to add the ABI code when APK are build.
-     * AAB will have a ABI code of 0.
-     * See comment above for the calculation method.
-     */
-    const val VERSION_CODE = (2000 + versionYear) * 10_000 + versionMonth * 100 + versionReleaseNumber
-    val VERSION_NAME = "$versionYear.${versionMonth.toString().padStart(2, '0')}.$versionReleaseNumber"
+    const val VERSION_CODE = 21_000_000
+    const val VERSION_NAME = "1.0.0"
 
     /**
      * Compile SDK version. Must be updated when a new Android version is released.
@@ -106,8 +71,6 @@ object Versions {
 
     // Perform some checks on the values to avoid releasing with bad values
     init {
-        require(versionMonth in 1..12) { "versionMonth must be in [1,12]" }
-        require(versionReleaseNumber in 0..99) { "versionReleaseNumber must be in [0,99]" }
         require(BUILD_TOOLS_VERSION.startsWith(COMPILE_SDK.toString())) { "When updating COMPILE_SDK, please also update BUILD_TOOLS_VERSION" }
     }
 }
