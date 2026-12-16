@@ -18,7 +18,7 @@
 | 7 | 签名 keystore | `app/signature/debug.keystore` | release 构建直接可安装（签名固定，同签名覆盖升级保留登录态） |
 | 8 | **单 APK 构建** | `app/build.gradle.kts`（ABI splits 仅 `arm64-v8a`，不产 universal/x86/32 位包）+ `.github/workflows/im-build.yml` | 每次构建只产出一个 `app-gplay-arm64-v8a-release.apk`，省构建与上传时间 |
 | 9 | 构建与发布管线 | `.github/workflows/im-build.yml` | 手动触发 + 每周合并上游 develop + 自动构建并发布为 **预发布（prerelease）** Release；上游其余 workflow 已禁用 |
-| 10 | **反馈/隐私指向自建 + 关闭第三方统计** | `BuildTimeConfig.kt`（`BUG_REPORT_URL` / `URL_POLICY` → `https://<domain>:8443/feedback/*`）、`appconfig/build.gradle.kts`（不再硬编码 rageshakes.element.io / element.io）、`ModulesConfig.kt`（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry）、`DefaultBugReporter.kt`（issue 链接指向本仓库） | 「报告问题」只上传到自建 feedback 服务；「分析 → 此处」打开自建隐私说明页；分析开关恒为关，不向 Element 或第三方发送数据 |
+| 10 | **反馈/隐私指向自建 + 关闭第三方统计** | `DefaultBugReporterUrlProvider.kt`（默认上报地址按登录域名动态推导 `https://<domain>:8443/feedback/api/submit`）、`BuildTimeConfig.kt`（`URL_POLICY` → 本仓库 `PRIVACY.md`）、`appconfig/build.gradle.kts`（不再硬编码 rageshakes.element.io / element.io）、`ModulesConfig.kt`（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry）、`DefaultBugReporter.kt`（issue 链接指向本仓库） | 「报告问题」只上传到自建 feedback 服务；「分析 → 此处」打开 `PRIVACY.md`；分析开关恒为关，不向 Element 或第三方发送数据 |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
@@ -30,9 +30,10 @@
 
 ## 反馈与隐私
 
-- 「设置 → 帮助与关于 → 报告问题」提交的描述、设备信息与可选日志/截图只上传到自建服务器 `https://<your-im-domain>:8443/feedback/api/submit`（`feedback` 容器，rageshake 兼容），保存在服务器 `/opt/im/data/feedback/reports/`（默认保留 30 天 / 最多 100 份），不经过 Element 的 rageshake 服务。
-- 「设置 → 分析」里的「此处」链接指向 `https://<your-im-domain>:8443/feedback/`（自建隐私与反馈说明页）。
+- 「设置 → 帮助与关于 → 报告问题」提交的描述、设备信息与可选日志/截图只上传到自建服务器：地址按当前登录会话域名动态推导为 `https://<登录域名>:8443/feedback/api/submit`（`feedback` 容器，rageshake 兼容），保存在服务器 `/opt/im/data/feedback/reports/`（默认保留 30 天 / 最多 100 份），不经过 Element 的 rageshake 服务。
+- 「设置 → 分析」里的「此处」链接指向本仓库 [`PRIVACY.md`](PRIVACY.md)（隐私与反馈说明）；自建页 `https://<登录域名>:8443/feedback/` 亦可直接访问。
 - 本 fork 关闭了所有第三方统计/崩溃上报（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry），开关恒为关闭，无数据外发。
+- 详见 [`PRIVACY.md`](PRIVACY.md)。
 
 ## 推送如何工作（通知设置 → 分发器 → 「内置推送（自托管）」）
 

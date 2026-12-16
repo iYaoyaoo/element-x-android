@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @ContributesBinding(AppScope::class)
 class DefaultBugReporterUrlProvider(
@@ -48,7 +49,14 @@ internal fun EnterpriseService.bugReportHttpUrlFlow(sessionId: SessionId?): Flow
             when (bugReportUrl) {
                 is BugReportUrl.Custom -> bugReportUrl.url
                 BugReportUrl.Disabled -> null
-                BugReportUrl.UseDefault -> RageshakeConfig.BUG_REPORT_URL.takeIf { it.isNotEmpty() }
+                BugReportUrl.UseDefault -> {
+                    // IM-CtPro：默认上报地址按当前登录会话的 homeserver 域名动态推导，
+                    // 指向自建 feedback 服务（与推送/登录同域，:8443 避免未备案 443 阻断）。
+                    val selfHostedUrl = sessionId?.domainName
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { domain -> "https://$domain:8443/feedback/api/submit".toHttpUrlOrNull() }
+                    selfHostedUrl ?: RageshakeConfig.BUG_REPORT_URL.takeIf { it.isNotEmpty() }?.toHttpUrl()
+                }
             }
         }
         .map { it?.toHttpUrl() }
