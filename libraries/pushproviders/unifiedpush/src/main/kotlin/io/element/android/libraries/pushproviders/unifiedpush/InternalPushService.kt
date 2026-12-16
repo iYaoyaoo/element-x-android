@@ -95,7 +95,15 @@ class InternalPushService : Service() {
             return START_NOT_STICKY
         }
         val topic = endpoint.substringAfterLast('/').substringBefore('?')
-        startForegroundInternal()
+        try {
+            startForegroundInternal()
+        } catch (e: Exception) {
+            // Android 12+ 可能拒绝后台启动前台服务或类型配额耗尽；直接停掉自己，
+            // 交给 15 分钟兜底 Job（PushFallbackJobService），别让进程崩溃。
+            android.util.Log.w(TAG, "startForeground refused: " + e.javaClass.simpleName + ":" + (e.message ?: ""))
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Idempotent: REGISTER may be answered several times per app start, and a
         // second connect() used to cancel() the live socket of the first one.
         if (topic == currentTopic && (webSocket != null || pollCall != null)) {
@@ -118,6 +126,21 @@ class InternalPushService : Service() {
         dropWebSocket()
         dropPoll()
         super.onDestroy()
+    }
+
+    /**
+     * Android 15+ 对 dataSync 等前台服务有 6h/24h 配额：到期后系统回调这里，
+     * 几秒内不 stopSelf 就会抛 ForegroundServiceDidNotStopInTimeException 崩溃。
+     * 目前主用 remoteMessaging（无配额），这里兜底任何类型的超时。
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w(TAG, "FGS timeout type=" + fgsType + ", stopSelf")
+        stopSelf()
+    }
+
+    override fun onTimeout(startId: Int) {
+        android.util.Log.w(TAG, "FGS timeout, stopSelf")
+        stopSelf()
     }
 
     // ---------------------------------------------------------------- WebSocket
@@ -332,7 +355,11 @@ class InternalPushService : Service() {
             .setOngoing(true)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
         val notification: Notification = builder.build()
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14+：remoteMessaging 是消息类前台服务的专用类型，无 6h/24h 配额；
+            // 旧版 dataSync 在 Android 15+（targetSdk 35+）每 24h 只允许 6h，常驻连接必超时崩溃。
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        } else if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIFICATION_ID, notification)
