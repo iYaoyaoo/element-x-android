@@ -3,7 +3,7 @@
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
 应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
 
-当前版本：**v1.0.1**（`versionName = 1.0.1`，`versionCode` 基值 `21_000_001`，arm64 APK 实际 `210_000_012`）。
+当前版本：**v1.0.2**（`versionName = 1.0.2`，`versionCode` 基值 `21_000_002`，arm64 APK 实际 `210_000_022`）。
 
 ## 本 fork 相对上游的改动
 
@@ -18,7 +18,7 @@
 | 7 | 签名 keystore | `app/signature/debug.keystore` | release 构建直接可安装（签名固定，同签名覆盖升级保留登录态） |
 | 8 | **单 APK 构建** | `app/build.gradle.kts`（ABI splits 仅 `arm64-v8a`，不产 universal/x86/32 位包）+ `.github/workflows/im-build.yml` | 每次构建只产出一个 `app-gplay-arm64-v8a-release.apk`，省构建与上传时间 |
 | 9 | 构建与发布管线 | `.github/workflows/im-build.yml` | 手动触发 + 每周合并上游 develop + 自动构建并发布为 **预发布（prerelease）** Release；上游其余 workflow 已禁用 |
-| 10 | **反馈/隐私指向自建 + 关闭第三方统计** | `DefaultBugReporterUrlProvider.kt`（默认上报地址按登录域名动态推导 `https://<domain>:8443/feedback/api/submit`）、`BuildTimeConfig.kt`（`URL_POLICY` → 本仓库 `PRIVACY.md`）、`appconfig/build.gradle.kts`（不再硬编码 rageshakes.element.io / element.io）、`ModulesConfig.kt`（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry）、`DefaultBugReporter.kt`（issue 链接指向本仓库） | 「报告问题」只上传到自建 feedback 服务；「分析 → 此处」打开 `PRIVACY.md`；分析开关恒为关，不向 Element 或第三方发送数据 |
+| 10 | **反馈/隐私指向自建 + 关闭第三方统计** | `DefaultBugReporterUrlProvider.kt`（默认上报地址按登录域名动态推导 `https://<domain>:8443/feedback/api/submit`）、`BuildTimeConfig.kt`（`URL_POLICY` → 本仓库 `PRIVACY.md`；关于页/官网/隐私政策/使用政策/版权链接也全部指向本仓库）、`appconfig/build.gradle.kts` 与 `features/preferences/impl/build.gradle.kts` 的 element.io 兜底不再生效、`ModulesConfig.kt`（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry；「分析」设置入口随 provider 为空而隐藏）、`DefaultBugReporter.kt`（issue 链接指向本仓库） | 「报告问题」只上传到自建 feedback 服务；关于页链接与 `PRIVACY.md` 指向自己；不向 Element 或第三方发送数据 |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
@@ -49,7 +49,7 @@
 ## 版本规则
 
 - `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.0**。
-- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_001`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_012`）。新版本号必须大于旧版才能覆盖安装。
+- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_002`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_022`）。新版本号必须大于旧版才能覆盖安装。
 
 ## 构建
 

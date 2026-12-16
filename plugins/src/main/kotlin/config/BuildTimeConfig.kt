@@ -13,11 +13,12 @@ object BuildTimeConfig {
     const val APPLICATION_NAME = "IM-CtPro"
     val METADATA_HOST_REVERSED: String? = null
     val OAUTH_CLIENT_URL_PATH: String? = "apps/android"
-    val URL_WEBSITE: String? = null
+    // 关于页/Matrix API 的官网与条款链接全部指向自己的仓库（不再用 element.io 兜底）
+    val URL_WEBSITE: String? = "https://github.com/iYaoyaoo/element-x-android"
     val URL_LOGO: String? = null
-    val URL_COPYRIGHT: String? = null
-    val URL_ACCEPTABLE_USE: String? = null
-    val URL_PRIVACY: String? = null
+    val URL_COPYRIGHT: String? = "https://github.com/iYaoyaoo/element-x-android/blob/develop/README.md"
+    val URL_ACCEPTABLE_USE: String? = "https://github.com/iYaoyaoo/element-x-android/blob/develop/PRIVACY.md"
+    val URL_PRIVACY: String? = "https://github.com/iYaoyaoo/element-x-android/blob/develop/PRIVACY.md"
     // 自建隐私与反馈说明（本仓库 PRIVACY.md）；不依赖构建期域名注入
     val URL_POLICY: String? = "https://github.com/iYaoyaoo/element-x-android/blob/develop/PRIVACY.md"
     val SERVICES_MAPTILER_BASE_URL: String? = null
