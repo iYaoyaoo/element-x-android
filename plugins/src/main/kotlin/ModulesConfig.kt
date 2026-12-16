@@ -16,27 +16,9 @@ object ModulesConfig {
         includeUnifiedPush = BuildTimeConfig.PUSH_CONFIG_INCLUDE_UNIFIED_PUSH,
     )
 
-    fun analyticsConfig(isEnterpriseBuild: Boolean): AnalyticsConfig = if (isEnterpriseBuild) {
-        // Is Posthog configuration available?
-        val withPosthog = BuildTimeConfig.SERVICES_POSTHOG_APIKEY.isNullOrEmpty().not() &&
-            BuildTimeConfig.SERVICES_POSTHOG_HOST.isNullOrEmpty().not()
-        // Is Sentry configuration available?
-        val withSentry = BuildTimeConfig.SERVICES_SENTRY_DSN.isNullOrEmpty().not()
-        if (withPosthog || withSentry) {
-            println("Analytics enabled with Posthog: $withPosthog, Sentry: $withSentry")
-            AnalyticsConfig.Enabled(
-                withPosthog = withPosthog,
-                withSentry = withSentry,
-            )
-        } else {
-            println("Analytics disabled")
-            AnalyticsConfig.Disabled
-        }
-    } else {
-        println("Analytics enabled with Posthog and Sentry")
-        AnalyticsConfig.Enabled(
-            withPosthog = true,
-            withSentry = true,
-        )
+    fun analyticsConfig(@Suppress("UNUSED_PARAMETER") isEnterpriseBuild: Boolean): AnalyticsConfig {
+        // IM-CtPro 自用定制：不启用任何第三方统计或崩溃上报（PostHog / Sentry 均不打包）：
+        // DI 绑定 NoopAnalyticsService，「共享分析数据」开关恒为关闭，不向 Element 或任何第三方发送数据。
+        return AnalyticsConfig.Disabled
     }
 }

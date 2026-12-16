@@ -20,29 +20,19 @@ android {
     }
 
     defaultConfig {
+        // IM-CtPro：FOSS 构建也使用 BuildTimeConfig（自建反馈服务），不再硬编码 Element 的
+        // rageshakes.element.io / element.io/cookie-policy。
         buildConfigFieldStr(
             name = "URL_POLICY",
-            value = if (isEnterpriseBuild) {
-                BuildTimeConfig.URL_POLICY ?: ""
-            } else {
-                "https://element.io/cookie-policy"
-            },
+            value = BuildTimeConfig.URL_POLICY ?: "",
         )
         buildConfigFieldStr(
             name = "BUG_REPORT_URL",
-            value = if (isEnterpriseBuild) {
-                BuildTimeConfig.BUG_REPORT_URL ?: ""
-            } else {
-                "https://rageshakes.element.io/api/submit"
-            },
+            value = BuildTimeConfig.BUG_REPORT_URL ?: "",
         )
         buildConfigFieldStr(
             name = "BUG_REPORT_APP_NAME",
-            value = if (isEnterpriseBuild) {
-                BuildTimeConfig.BUG_REPORT_APP_NAME ?: ""
-            } else {
-                "element-x-android"
-            },
+            value = BuildTimeConfig.BUG_REPORT_APP_NAME ?: "",
         )
     }
 }
