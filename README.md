@@ -55,7 +55,8 @@
   - `latest.json`：`{versionName, versionCode, build, apkUrl, sha256, sizeBytes, publishedAt, notes}`
   - `app-release.apk`：当前最新安装包（上一版保留为 `app-release.prev.apk`）
   - Caddy 8443 静态提供（HTTP/2 + Range/ETag）；`/update/upload` 反代到 `updater` 容器（`deploy/updater/updater.py`）。
-- **CI 推送**：`im-build.yml` 在发布 GitHub Release 后用 `PUT /update/upload` 把 APK 推到自建服务器；鉴权用 Actions 内置 `GITHUB_TOKEN`（服务器调 GitHub API `POST git/blobs` 验证该 token 对仓库有 `contents:write`），**不需要在仓库配置任何 secret**；GitHub Release 仅作归档/备份。
+- **服务器自动拉取（build-33 起）**：`updater` 容器后台线程每 90 秒轮询 GitHub Releases（`releases?per_page=10`，取最新 `build-N` 预发布），发现比当前更新的 build 就下载 `app-gplay-arm64-v8a-release.apk`，用 Release 说明里的 `版本**：x.y.z（versionCode N）` 解析版本、用 GitHub API 给出的 asset `digest`（sha256）校验完整性，然后原子替换 `app-release.apk` 并写 `latest.json`（手动 `PUT /update/upload` 接口保留备用，需 `UPDATE_UPLOAD_TOKEN` 或具仓库 `contents:write` 的 GitHub token）。
+  - 原因：GitHub Actions runner → 腾讯云 8443 实测仅 ~35 KB/s（119 MB 要 1 小时），CI 直接上传不可行；服务器直连 GitHub asset 也只有 ~16 KB/s，故下载走 `GH_MIRRORS`（默认 `https://gh-proxy.com/`，实测 ~170 KB/s，约 12 分钟）并在完成后做 SHA-256 校验。
 - **客户端**：
   - 启动后自动检查（`AppUpdateHost`，6 小时节流），发现 `versionCode` 更大 → 弹「发现新版本」对话框（显示版本/大小/更新说明）→「立即更新」。
   - 下载：OkHttp HTTPS GET `/update/app-release.apk`，写 `.part` 文件支持 `Range` 断点续传，进度实时显示；完成后用 `latest.json` 的 `sha256` 校验，再经现有 `FileProvider`（`${applicationId}.fileprovider`，`external-files-path` = `Download/`）调起系统安装（首次需在系统弹窗允许「安装未知应用」）。
