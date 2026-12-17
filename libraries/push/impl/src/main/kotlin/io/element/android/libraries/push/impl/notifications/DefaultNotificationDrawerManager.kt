@@ -74,7 +74,18 @@ class DefaultNotificationDrawerManager(
         // Observe application state
         coroutineScope.launch {
             appNavigationStateService.appNavigationState
-                .collect { onAppNavigationStateChange(it.navigationState) }
+                .collect { appNavigationState ->
+                    // IM-CtPro (build-34): only react while the app is in foreground.
+                    // When the app goes to background, ProcessLifecycleOwner dispatches ON_STOP
+                    // ~700ms later, isInForeground flips to false while navigationState is still
+                    // the last opened Room. Calling onAppNavigationStateChange() then ran
+                    // clearMessagesForRoom() and cancelled a notification that had just been
+                    // posted for that room. Field repro: press Home from a room, message arrives
+                    // within ~0.8s -> notification posted, then cancelled ~200ms later.
+                    if (appNavigationState.isInForeground) {
+                        onAppNavigationStateChange(appNavigationState.navigationState)
+                    }
+                }
         }
         sessionObserver.addListener(sessionListener)
     }
