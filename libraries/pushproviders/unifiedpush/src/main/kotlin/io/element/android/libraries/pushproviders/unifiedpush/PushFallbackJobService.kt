@@ -32,9 +32,10 @@ import org.json.JSONObject
  */
 class PushFallbackJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        val appContext = applicationContext
         Thread {
             try {
-                runOnce()
+                runOnce(appContext)
             } catch (_: Throwable) {
                 // 兜底任务失败不影响主链路
             }
@@ -45,57 +46,18 @@ class PushFallbackJobService : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean = false
 
-    private fun runOnce() {
-        val prefs = getSharedPreferences(KeepInternalDistributor.PREFS_NAME, MODE_PRIVATE)
-        val endpoint = prefs.getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
-        val token = prefs.getString(KeepInternalDistributor.PREF_WS_TOKEN, null) ?: return
-        if (token.isEmpty() || !endpoint.contains("/ntfy/")) return
-        val topic = endpoint.substringAfterLast('/').substringBefore('?')
-        val base = endpoint.substringBefore("/ntfy/")
-        var url = base + "/ntfy/" + topic + "/json?poll=1"
-        val cursor = PushCursor.sinceParam(this)
-        if (!cursor.isNullOrEmpty()) url += "&since=" + cursor
-
-        val client = OkHttpClient.Builder()
-            .connectTimeout(java.time.Duration.ofSeconds(10))
-            .readTimeout(java.time.Duration.ofSeconds(30))
-            .build()
-        val text = client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (r.isSuccessful) (r.body?.string() ?: "") else ""
-        }
-        var delivered = 0
-        for (line in text.lineSequence()) {
-            val s = line.trim()
-            if (s.isEmpty()) continue
-            try {
-                val obj = JSONObject(s)
-                val event = obj.optString("event")
-                if (event.isNotEmpty() && event != "message") continue
-                val body = obj.optString("message")
-                if (body.isEmpty()) continue
-                val id = obj.optString("id").ifEmpty { null }
-                if (!PushCursor.accept(this, id, obj.optLong("time"))) continue
-                sendBroadcast(
-                    Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
-                        .setPackage(packageName)
-                        .putExtra(KeepInternalDistributor.EXTRA_TOKEN, token)
-                        .putExtra(KeepInternalDistributor.EXTRA_BYTES_MESSAGE, body.toByteArray(Charsets.UTF_8)),
-                )
-                delivered++
-            } catch (_: Exception) {
-                // 跳过坏行
-            }
-        }
-        android.util.Log.i("InternalPush", "fallback poll done, delivered=" + delivered)
-    }
-
     companion object {
         private const val JOB_ID = 4210
         private const val INTERVAL_MS = 15L * 60L * 1000L
 
+        /**
+         * 兜底任务已存在时不重复 schedule：REGISTER 广播每次 App 启动都会来，
+         * 重复 schedule 周期任务可能重置计时，导致 15 分钟兜底被无限推迟。
+         */
         fun schedule(context: Context) {
             try {
                 val js = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+                if (js.getPendingJob(JOB_ID) != null) return
                 val job = JobInfo.Builder(JOB_ID, ComponentName(context, PushFallbackJobService::class.java))
                     .setPeriodic(INTERVAL_MS)
                     .setPersisted(true)
@@ -104,6 +66,52 @@ class PushFallbackJobService : JobService() {
             } catch (e: Exception) {
                 android.util.Log.w("InternalPush", "schedule fallback job failed: " + e.javaClass.simpleName)
             }
+        }
+
+        /** 拉一次 ntfy 缓存并按游标去重投递。JobService 与 AlarmManager 看门狗（PushWatchdogReceiver）共用。 */
+        fun runOnce(context: Context) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(KeepInternalDistributor.PREFS_NAME, Context.MODE_PRIVATE)
+            val endpoint = prefs.getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
+            val token = prefs.getString(KeepInternalDistributor.PREF_WS_TOKEN, null) ?: return
+            if (token.isEmpty() || !endpoint.contains("/ntfy/")) return
+            val topic = endpoint.substringAfterLast('/').substringBefore('?')
+            val base = endpoint.substringBefore("/ntfy/")
+            var url = base + "/ntfy/" + topic + "/json?poll=1"
+            val cursor = PushCursor.sinceParam(app)
+            if (!cursor.isNullOrEmpty()) url += "&since=" + cursor
+
+            val client = OkHttpClient.Builder()
+                .connectTimeout(java.time.Duration.ofSeconds(10))
+                .readTimeout(java.time.Duration.ofSeconds(30))
+                .build()
+            val text = client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (r.isSuccessful) (r.body?.string() ?: "") else ""
+            }
+            var delivered = 0
+            for (line in text.lineSequence()) {
+                val s = line.trim()
+                if (s.isEmpty()) continue
+                try {
+                    val obj = JSONObject(s)
+                    val event = obj.optString("event")
+                    if (event.isNotEmpty() && event != "message") continue
+                    val body = obj.optString("message")
+                    if (body.isEmpty()) continue
+                    val id = obj.optString("id").ifEmpty { null }
+                    if (!PushCursor.accept(app, id, obj.optLong("time"))) continue
+                    app.sendBroadcast(
+                        Intent(KeepInternalDistributor.ACTION_CONNECTOR_MESSAGE)
+                            .setPackage(app.packageName)
+                            .putExtra(KeepInternalDistributor.EXTRA_TOKEN, token)
+                            .putExtra(KeepInternalDistributor.EXTRA_BYTES_MESSAGE, body.toByteArray(Charsets.UTF_8)),
+                    )
+                    delivered++
+                } catch (_: Exception) {
+                    // 跳过坏行
+                }
+            }
+            android.util.Log.i("InternalPush", "fallback poll done, delivered=" + delivered)
         }
     }
 }

@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- build-32 后台推送加固：常驻 WS 需要 CPU 唤醒锁，并把应用加入系统 Doze 白名单 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application>
         <receiver
@@ -45,6 +48,11 @@
         <service
             android:name=".PushFallbackJobService"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- build-32：AlarmManager 看门狗（每 5 分钟，Doze 下允许唤醒）：连接不健康时直接补拉 ntfy 缓存 -->
+        <receiver
+            android:name=".PushWatchdogReceiver"
+            android:enabled="true"
+            android:exported="false" />
         <service
             android:name=".InternalPushService"
             android:exported="false"

@@ -12,12 +12,16 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -39,6 +43,13 @@ import java.io.IOException
  * Messages received on the device topic are re-broadcast with the standard
  * UnifiedPush connector MESSAGE action, so the whole existing Element X
  * handling chain (parser, push handler, notification) runs unchanged.
+ *
+ * 后台可靠性加固（build-32）：
+ *  - 服务存活期间持有 PARTIAL_WAKE_LOCK：息屏后 CPU 不休眠，OkHttp 的 20s 心跳与重连定时器
+ *    才能持续运行（否则连接假活、推送积压，直到回前台解冻才处理）。
+ *  - 监听系统默认网络变化：Wi-Fi 休眠恢复/切网后立即重连，不必等 60s 退避。
+ *  - 幂等修正：处于长轮询模式时再次收到 REGISTER 不再把连接重置回 WS。
+ *  - 维护进程内 healthy 标志，供 AlarmManager 看门狗（[PushWatchdogReceiver]）判断是否补拉 ntfy 缓存。
  */
 class InternalPushService : Service() {
     private var webSocket: WebSocket? = null
@@ -62,6 +73,8 @@ class InternalPushService : Service() {
     private var generation = 0
 
     private val handler = Handler(Looper.getMainLooper())
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(java.time.Duration.ofSeconds(15))
@@ -82,6 +95,8 @@ class InternalPushService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        acquireWakeLock()
+        registerNetworkCallback()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -91,6 +106,7 @@ class InternalPushService : Service() {
         wsToken = prefs().getString(KeepInternalDistributor.PREF_WS_TOKEN, null)
         val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null)
         if (wsToken.isNullOrEmpty() || endpoint.isNullOrEmpty()) {
+            healthy = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -99,15 +115,24 @@ class InternalPushService : Service() {
             startForegroundInternal()
         } catch (e: Exception) {
             // Android 12+ 可能拒绝后台启动前台服务或类型配额耗尽；直接停掉自己，
-            // 交给 15 分钟兜底 Job（PushFallbackJobService），别让进程崩溃。
+            // 交给 15 分钟兜底 Job（PushFallbackJobService）与 AlarmManager 看门狗（PushWatchdog），别让进程崩溃。
             android.util.Log.w(TAG, "startForeground refused: " + e.javaClass.simpleName + ":" + (e.message ?: ""))
+            healthy = false
             stopSelf()
             return START_NOT_STICKY
         }
         // Idempotent: REGISTER may be answered several times per app start, and a
         // second connect() used to cancel() the live socket of the first one.
-        if (topic == currentTopic && (webSocket != null || pollCall != null)) {
-            return START_STICKY
+        if (topic == currentTopic) {
+            if (webSocket != null) {
+                return START_STICKY
+            }
+            if (mode == MODE_POLL) {
+                // 已在长轮询模式：保持模式，不要重置回 WS（否则每次 REGISTER 都打断轮询链）；
+                // 若轮询链意外断了（pollCall 为空且没有待触发的重试），补发一次（pollOnce 自身幂等）。
+                if (pollCall == null) pollOnce(topic)
+                return START_STICKY
+            }
         }
         currentTopic = topic
         handler.removeCallbacksAndMessages(null)
@@ -122,9 +147,12 @@ class InternalPushService : Service() {
     }
 
     override fun onDestroy() {
+        healthy = false
         handler.removeCallbacksAndMessages(null)
         dropWebSocket()
         dropPoll()
+        unregisterNetworkCallback()
+        releaseWakeLock()
         super.onDestroy()
     }
 
@@ -135,15 +163,86 @@ class InternalPushService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         android.util.Log.w(TAG, "FGS timeout type=" + fgsType + ", stopSelf")
+        healthy = false
         stopSelf()
     }
 
     override fun onTimeout(startId: Int) {
         android.util.Log.w(TAG, "FGS timeout, stopSelf")
+        healthy = false
         stopSelf()
     }
 
+    // ---------------------------------------------------------------- wake lock / network
+
+    /** 息屏后 CPU 不休眠：保证 OkHttp 心跳（20s ping）、退避重连定时器与轮询定时器持续运行。 */
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG)
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "acquire wakelock failed: " + e.javaClass.simpleName)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            val lock = wakeLock
+            wakeLock = null
+            if (lock?.isHeld == true) lock.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    handler.post { onNetworkAvailable() }
+                }
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "register network callback failed: " + e.javaClass.simpleName)
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            networkCallback?.let { cm.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {
+        }
+        networkCallback = null
+    }
+
+    /** 网络恢复（Wi-Fi 重连/休眠唤醒/切网）时立刻恢复传输，不等退避计时器。 */
+    private fun onNetworkAvailable() {
+        val topic = currentTopic ?: return
+        android.util.Log.i(TAG, "network available, healthy=$healthy mode=$mode")
+        if (mode == MODE_WS) {
+            if (webSocket == null) {
+                retry = 0
+                wsFailures = 0
+                handler.removeCallbacksAndMessages(null)
+                connectWs(topic)
+            }
+        } else if (pollCall == null) {
+            handler.removeCallbacksAndMessages(null)
+            pollOnce(topic)
+        }
+    }
+
     // ---------------------------------------------------------------- WebSocket
+
+    private val reconnectRunnable = Runnable { if (mode == MODE_WS) currentTopic?.let { connectWs(it) } }
 
     private fun connectWs(topic: String) {
         val endpoint = prefs().getString(KeepInternalDistributor.PREF_ENDPOINT, null) ?: return
@@ -166,6 +265,7 @@ class InternalPushService : Service() {
                     if (myGen != generation) return
                     retry = 0
                     wsFailures = 0
+                    healthy = true
                     // A pending reconnect must never fire while the socket is healthy.
                     handler.removeCallbacksAndMessages(null)
                     updateNotification("推送已连接")
@@ -179,6 +279,7 @@ class InternalPushService : Service() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (myGen != generation) return
                     this@InternalPushService.webSocket = null
+                    healthy = false
                     val code = response?.code?.toString() ?: "-"
                     val detail = (t.message ?: "").take(48)
                     lastFailureText = t.javaClass.simpleName +
@@ -196,6 +297,7 @@ class InternalPushService : Service() {
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (myGen != generation) return
                     this@InternalPushService.webSocket = null
+                    healthy = false
                     android.util.Log.i(TAG, "WS closed code=" + code + " reason=" + reason)
                     scheduleWsReconnect(topic)
                 }
@@ -207,7 +309,8 @@ class InternalPushService : Service() {
         retry = (retry + 1).coerceAtMost(6)
         // 1s 起步指数退避（上限 60s）：尽快自愈，也尽快把问题暴露出来
         val delaySeconds = if (retry <= 3) (1L shl retry) else 60L
-        handler.postDelayed({ if (mode == MODE_WS) connectWs(topic) }, delaySeconds * 1000L)
+        handler.removeCallbacks(reconnectRunnable)
+        handler.postDelayed(reconnectRunnable, delaySeconds * 1000L)
     }
 
     /** Cancel the socket on purpose; invalidate its callbacks first so it cannot report a failure. */
@@ -247,6 +350,7 @@ class InternalPushService : Service() {
                 override fun onFailure(call: Call, e: IOException) {
                     if (pollCall !== call) return
                     pollCall = null
+                    healthy = false
                     retry = (retry + 1).coerceAtMost(6)
                     updateNotification("轮询失败[" + e.javaClass.simpleName + "]重试" + retry)
                     android.util.Log.w(TAG, "poll onFailure", e)
@@ -268,9 +372,11 @@ class InternalPushService : Service() {
                                     if (line.isNotBlank()) deliver(line)
                                 }
                                 retry = 0
+                                healthy = true
                                 // 不管这批有没有新消息，都刷新状态文案（否则 429 的旧文案会一直挂着）
                                 updateNotification("轮询已连接")
                             } else {
+                                healthy = false
                                 retry = (retry + 1).coerceAtMost(6)
                                 // 429 等带 Retry-After：按服务端要求的间隔退避，别撞限流
                                 val retryAfterMs = r.header("Retry-After")
@@ -283,6 +389,7 @@ class InternalPushService : Service() {
                             }
                         }
                     } catch (e: Exception) {
+                        healthy = false
                         retry = (retry + 1).coerceAtMost(6)
                         delayMs = backoffMs()
                         updateNotification("轮询失败[" + e.javaClass.simpleName + "]重试" + retry)
@@ -381,6 +488,7 @@ class InternalPushService : Service() {
         const val NOTIFICATION_ID = 4201
 
         private const val TAG = "InternalPush"
+        private const val WAKELOCK_TAG = "IM-CtPro:InternalPush"
         private const val MODE_WS = "ws"
         private const val MODE_POLL = "poll"
 
@@ -388,7 +496,17 @@ class InternalPushService : Service() {
         private const val WS_FALLBACK_AFTER = 2
         private const val POLL_IDLE_MS = 5000L
 
-        fun start(context: android.content.Context, token: String) {
+        /**
+         * 进程内健康标志：WS 已握手 / 长轮询最近一次成功为 true。
+         * 供 AlarmManager 看门狗（[PushWatchdogReceiver]）判断是否需要直接补拉 ntfy 缓存。
+         * 进程被杀后静态变量随进程重置为 false，看门狗下一次触发就会补拉。
+         */
+        @Volatile
+        private var healthy: Boolean = false
+
+        fun isHealthy(): Boolean = healthy
+
+        fun start(context: Context, token: String) {
             val intent = Intent(context, InternalPushService::class.java)
                 .putExtra(KeepInternalDistributor.EXTRA_TOKEN, token)
             try {

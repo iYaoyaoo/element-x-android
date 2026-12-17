@@ -8,10 +8,14 @@
 
 package io.element.android.libraries.pushproviders.unifiedpush
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import java.security.SecureRandom
 
 /**
@@ -55,6 +59,11 @@ class KeepInternalDistributor : BroadcastReceiver() {
                 InternalPushService.start(context, token)
                 // 兜底：WS 被系统杀掉后由 JobScheduler 每 ≥15 分钟补拉 ntfy 缓存（PushFallbackJobService）
                 PushFallbackJobService.schedule(context)
+                // 兜底 2（build-32）：AlarmManager 看门狗每 ~5 分钟检查一次健康状态，不健康就直接补拉 ntfy 缓存
+                PushWatchdog.schedule(context)
+                // 请求忽略电池优化（Doze 白名单）：Android 息屏进入 Doze 后会切断后台网络/休眠 CPU，
+                // 常驻 WS 会"服务端看还连着、手机却收不到"，必须加白名单才能保持推送实时。
+                ensureBatteryOptimizationExemption(context)
                 // Answer the registration with the standard connector NEW_ENDPOINT action.
                 val answer = Intent(ACTION_CONNECTOR_NEW_ENDPOINT)
                     .setPackage(context.packageName)
@@ -69,8 +78,38 @@ class KeepInternalDistributor : BroadcastReceiver() {
                 val token = prefs.getString(PREF_WS_TOKEN, null)
                 if (!endpoint.isNullOrEmpty() && !token.isNullOrEmpty()) {
                     InternalPushService.start(context, token)
+                    PushFallbackJobService.schedule(context)
+                    PushWatchdog.schedule(context)
                 }
             }
+        }
+    }
+
+    /**
+     * 请求「忽略电池优化」（Doze 白名单）。系统会弹一次确认框（"是否允许忽略电池优化？"），
+     * 用户点「允许」后：息屏进入 Doze 时仍允许本应用使用网络与 CPU，常驻 WS 不会被挂起。
+     * 只在应用处于前台时弹（后台启动 Activity 会被系统拦截），每 6 小时最多提醒一次。
+     */
+    private fun ensureBatteryOptimizationExemption(context: Context) {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (pm.isIgnoringBatteryOptimizations(context.packageName)) return
+            val prefs = prefs(context)
+            val now = System.currentTimeMillis()
+            val lastAsk = prefs.getLong(PREF_LAST_BATTERY_ASK, 0L)
+            if (now - lastAsk < 6L * 60L * 60L * 1000L) return
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val info = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(info)
+            if (info.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
+            prefs.edit().putLong(PREF_LAST_BATTERY_ASK, now).apply()
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:" + context.packageName),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            android.util.Log.w("InternalPush", "battery optimization request failed: " + e.javaClass.simpleName)
         }
     }
 
@@ -91,6 +130,7 @@ class KeepInternalDistributor : BroadcastReceiver() {
         const val PREF_TOPIC = "topic"
         const val PREF_ENDPOINT = "endpoint"
         const val PREF_WS_TOKEN = "ws_token"
+        const val PREF_LAST_BATTERY_ASK = "last_battery_ask"
 
         fun prefs(context: Context): SharedPreferences =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

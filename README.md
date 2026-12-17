@@ -3,7 +3,7 @@
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
 应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
 
-当前版本：**v1.0.2**（`versionName = 1.0.2`，`versionCode` 基值 `21_000_002`，arm64 APK 实际 `210_000_022`）。
+当前版本：**v1.0.3**（`versionName = 1.0.3`，`versionCode` 基值 `21_000_003`，arm64 APK 实际 `210_000_032`）。
 
 ## 本 fork 相对上游的改动
 
@@ -19,6 +19,7 @@
 | 8 | **单 APK 构建** | `app/build.gradle.kts`（ABI splits 仅 `arm64-v8a`，不产 universal/x86/32 位包）+ `.github/workflows/im-build.yml` | 每次构建只产出一个 `app-gplay-arm64-v8a-release.apk`，省构建与上传时间 |
 | 9 | 构建与发布管线 | `.github/workflows/im-build.yml` | 手动触发 + 每周合并上游 develop + 自动构建并发布为 **预发布（prerelease）** Release；上游其余 workflow 已禁用 |
 | 10 | **反馈/隐私指向自建 + 关闭第三方统计** | `DefaultBugReporterUrlProvider.kt`（默认上报地址按登录域名动态推导 `https://<domain>:8443/feedback/api/submit`）、`BuildTimeConfig.kt`（`URL_POLICY` → 本仓库 `PRIVACY.md`；关于页/官网/隐私政策/使用政策/版权链接也全部指向本仓库）、`appconfig/build.gradle.kts` 与 `features/preferences/impl/build.gradle.kts` 的 element.io 兜底不再生效、`ModulesConfig.kt`（`AnalyticsConfig.Disabled`，不打包 PostHog/Sentry；「分析」设置入口随 provider 为空而隐藏）、`DefaultBugReporter.kt`（issue 链接指向本仓库） | 「报告问题」只上传到自建 feedback 服务；关于页链接与 `PRIVACY.md` 指向自己；不向 Element 或第三方发送数据 |
+| 11 | **后台推送可靠性加固（build-32）** | `InternalPushService.kt`（服务存活期持 `PARTIAL_WAKE_LOCK`；`ConnectivityManager.NetworkCallback` 网络恢复立即重连；轮询模式下重复 REGISTER 不再重置回 WS；`healthy` 状态）、`KeepInternalDistributor.kt`（请求忽略电池优化 / Doze 白名单，前台时弹系统确认框，6h 节流；调度看门狗）、`PushFallbackJobService.kt`（`schedule` 去重，`runOnce(context)` 抽出共用）、新增 `PushWatchdog.kt`（AlarmManager `setAndAllowWhileIdle` 每 5 分钟看门狗：不健康时直接补拉 ntfy 缓存并尝试重启服务）、`AndroidManifest.xml`（`WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，注册 `PushWatchdogReceiver`） | 解决息屏/后台一段时间后「服务端连接还在、手机却收不到通知，回前台才补到」：CPU 不睡、网络不挂起、断网快速重连、极端情况看门狗兜底 |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
@@ -44,12 +45,13 @@
 - 收到消息后由 App 内部按 UnifiedPush 协议处理，通知链路与官方一致。
 - 国产系统请给 App 三件套：自启动 + 省电无限制 + 锁定任务卡；通知栏常驻「推送已连接」条目即引擎状态。
 - 服务器侧只需 **ntfy + pushgw**（推送端点与 LiveKit 信令都走 8443，443 未备案会被 RST）；sygnal / mihomo / FCM 已下线，不再使用。
-- 兜底：WS 被系统杀掉时，5s 长轮询与 15 分钟 JobScheduler 兜底会用同一消息 id 游标补拉。
+- 兜底：WS 被系统杀掉时，5s 长轮询、15 分钟 JobScheduler 与 5 分钟 AlarmManager 看门狗会用同一消息 id 游标补拉。
+- 首次启动会弹一次系统「忽略电池优化」确认框，点允许后应用进入 Doze 白名单，息屏后 WS 与心跳不再被挂起（build-32）。
 
 ## 版本规则
 
 - `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.0**。
-- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_002`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_022`）。新版本号必须大于旧版才能覆盖安装。
+- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_003`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_032`）。新版本号必须大于旧版才能覆盖安装。
 
 ## 构建
 
