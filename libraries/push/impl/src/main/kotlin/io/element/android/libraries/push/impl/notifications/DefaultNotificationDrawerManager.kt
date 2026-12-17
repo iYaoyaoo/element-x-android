@@ -199,6 +199,11 @@ class DefaultNotificationDrawerManager(
     }
 
     override fun clearReadRoomsNotifications(sessionId: SessionId) {
+        // IM-CtPro (build-35): only clean up read rooms while the app is in the foreground.
+        // Right after leaving the app there is a ~700ms grace window (ProcessLifecycleOwner) in
+        // which a push-triggered sync can emit read receipts for a just-arrived message; clearing
+        // the notification at that point cancels a notification the user has not seen yet.
+        if (!appNavigationStateService.appNavigationState.value.isInForeground) return
         val notifications = activeNotificationsProvider.getNotificationsForSession(sessionId)
         val notificationsGroupedByRoomId = notifications.mapNotNull {
             it.tag?.let(NotificationCreator::getMessageNotificationRoomId)?.let { roomId -> roomId to it }

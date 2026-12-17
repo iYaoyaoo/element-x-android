@@ -71,6 +71,7 @@ import io.element.android.services.analytics.api.AnalyticsLongRunningTransaction
 import io.element.android.services.analytics.api.AnalyticsLongRunningTransaction.NotificationToMessage
 import io.element.android.services.analytics.api.AnalyticsLongRunningTransaction.OpenRoom
 import io.element.android.services.analytics.api.AnalyticsService
+import io.element.android.services.appnavstate.api.AppForegroundStateService
 import io.element.android.services.analytics.api.finishLongRunningTransaction
 import io.element.android.services.analyticsproviders.api.AnalyticsUserData
 import kotlinx.collections.immutable.ImmutableList
@@ -118,6 +119,7 @@ class TimelinePresenter(
     private val clipboardHelper: ClipboardHelper,
     private val toastHelper: ToastHelper,
     private val appPreferencesStore: AppPreferencesStore,
+    private val appForegroundStateService: AppForegroundStateService,
 ) : Presenter<TimelineState> {
     private val tag = "TimelinePresenter"
 
@@ -225,15 +227,23 @@ class TimelinePresenter(
                         if (event.firstIndex == 0) {
                             newEventState.value = NewEventState.None
                         }
-                        Timber.tag(tag).d("## sendReadReceiptIfNeeded firstVisibleIndex: ${event.firstIndex}")
-                        sessionCoroutineScope.launch {
-                            val sendPublicReadReceipts = sessionPreferencesStore.isSendPublicReadReceiptsEnabled().first()
-                            sendReadReceiptIfNeeded(
-                                firstVisibleIndex = event.firstIndex,
-                                timelineItems = timelineItems,
-                                lastReadReceiptId = lastReadReceiptId,
-                                readReceiptType = if (sendPublicReadReceipts) ReceiptType.READ else ReceiptType.READ_PRIVATE,
-                            )
+                        // IM-CtPro (build-35): never mark messages as read while the app is in the
+                        // background. ProcessLifecycleOwner keeps isInForeground=true for ~700ms
+                        // after the user leaves the app; during that window a push-triggered sync
+                        // can deliver a new message to the still-alive timeline, whose auto-scroll
+                        // fired OnScrollFinished(0) -> markAsRead -> unread=0 -> the freshly posted
+                        // notification was cancelled (field repro 2026-12-17 20:18:32).
+                        if (appForegroundStateService.isInForeground.value) {
+                            Timber.tag(tag).d("## sendReadReceiptIfNeeded firstVisibleIndex: ${event.firstIndex}")
+                            sessionCoroutineScope.launch {
+                                val sendPublicReadReceipts = sessionPreferencesStore.isSendPublicReadReceiptsEnabled().first()
+                                sendReadReceiptIfNeeded(
+                                    firstVisibleIndex = event.firstIndex,
+                                    timelineItems = timelineItems,
+                                    lastReadReceiptId = lastReadReceiptId,
+                                    readReceiptType = if (sendPublicReadReceipts) ReceiptType.READ else ReceiptType.READ_PRIVATE,
+                                )
+                            }
                         }
                     } else {
                         newEventState.value = NewEventState.None

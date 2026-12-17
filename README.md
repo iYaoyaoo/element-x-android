@@ -3,7 +3,7 @@
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
 应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
 
-当前版本：**v1.0.5**（`versionName = 1.0.5`，`versionCode` 基值 `21_000_005`，arm64 APK 实际 `210_000_052`）。
+当前版本：**v1.0.6**（`versionName = 1.0.6`，`versionCode` 基值 `21_000_006`，arm64 APK 实际 `210_000_062`）。
 
 ## 本 fork 相对上游的改动
 
@@ -22,6 +22,7 @@
 | 11 | **后台推送可靠性加固（build-32）** | `InternalPushService.kt`（服务存活期持 `PARTIAL_WAKE_LOCK`；`ConnectivityManager.NetworkCallback` 网络恢复立即重连；轮询模式下重复 REGISTER 不再重置回 WS；`healthy` 状态）、`KeepInternalDistributor.kt`（请求忽略电池优化 / Doze 白名单，前台时弹系统确认框，6h 节流；调度看门狗）、`PushFallbackJobService.kt`（`schedule` 去重，`runOnce(context)` 抽出共用）、新增 `PushWatchdog.kt`（AlarmManager `setAndAllowWhileIdle` 每 5 分钟看门狗：不健康时直接补拉 ntfy 缓存并尝试重启服务）、`AndroidManifest.xml`（`WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，注册 `PushWatchdogReceiver`） | 解决息屏/后台一段时间后「服务端连接还在、手机却收不到通知，回前台才补到」：CPU 不睡、网络不挂起、断网快速重连、极端情况看门狗兜底 |
 | 12 | **应用内更新（build-33）** | `features/preferences/impl/.../update/AppUpdateManager.kt`、`update/AppUpdateUi.kt`、`about/AboutView.kt`/`AboutPresenter.kt`/`AboutState.kt`、`app/.../MainActivity.kt`、`app/AndroidManifest.xml`（`REQUEST_INSTALL_PACKAGES`）、`res/xml/file_providers.xml`（`update` 路径） | 启动后自动检查更新（6h 节流）+ 「设置 → 关于 → 检查更新」入口；HTTPS 从自建服务器 `https://<domain>:8443/update/` 下载（Range 断点续传 + SHA-256 校验 + FileProvider 安装），不走 GitHub |
 | 13 | **通知误取消修复（build-34）** | `libraries/push/impl/.../notifications/DefaultNotificationDrawerManager.kt`：`appNavigationState` 收集器只在 `isInForeground` 时调用 `onAppNavigationStateChange()` | 修复「在房间内按 Home 退后台后 ~0.8s 内来消息，通知弹出约 200ms 被自己取消」：退后台 700ms 后 ProcessLifecycleOwner 发 ON_STOP 使 `isInForeground=false`，原代码仍按 `navigationState=Room` 调 `clearMessagesForRoom()` 把刚弹的通知清掉。build-34 起退后台不再触发房间级清除（回前台时仍会清当前房间通知） |
+| 14 | **后台不标已读、通知不被清（build-35）** | `features/messages/impl/.../timeline/TimelinePresenter.kt`（注入 `AppForegroundStateService`，后台时 `OnScrollFinished` 不发已读回执）、`libraries/push/impl/.../notifications/DefaultNotificationDrawerManager.kt`（`clearReadRoomsNotifications` 仅前台生效） | 修复「聊天界面按 Home 后 1 秒内来消息 → 时间线自动滚动触发已读回执 → 未读归零 → 刚弹出的通知 0.2 秒后被 clearReadRoomsNotifications 取消」；复现证据：三星应用日志 12:18:32.703 `mark_as_read room=!TUq…`，32.744 发布通知，32.953 通知被取消 |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
@@ -67,7 +68,7 @@
 ## 版本规则
 
 - `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.0**。
-- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_005`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_052`）。新版本号必须大于旧版才能覆盖安装。
+- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_006`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_062`）。新版本号必须大于旧版才能覆盖安装。
 
 ## 构建
 
