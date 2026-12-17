@@ -12,4 +12,7 @@ import kotlinx.collections.immutable.ImmutableList
 
 data class AboutState(
     val elementLegals: ImmutableList<ElementLegal>,
+    // IM-CtPro：关于页「检查更新」显示当前版本（默认值保持预览/测试构造兼容）
+    val versionName: String = "",
+    val versionCode: Long = 0L,
 )

@@ -13,14 +13,14 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
  * IM-CtPro 自有版本号（与上游 Element X 的 CalVer 脱钩，fork 自维护）。
  *
  * 规则：
- *  - VERSION_NAME：主.次.修订（语义化），按开发进度人工递增；当前 1.0.3（build-32 起）。
+ *  - VERSION_NAME：主.次.修订（语义化），按开发进度人工递增；当前 1.0.4（build-33 起）。
  *  - VERSION_CODE：内部单调递增序号，从 21_000_000 起步，每次发版 +1。
  *    app/build.gradle.kts 会把它乘以 10 再加 ABI 码（arm64-v8a=2），
- *    因此 arm64 APK 实际 versionCode = 210_000_032，必须始终大于上一版才能覆盖安装。
+ *    因此 arm64 APK 实际 versionCode = 210_000_042，必须始终大于上一版才能覆盖安装。
  */
 object Versions {
-    const val VERSION_CODE = 21_000_003
-    const val VERSION_NAME = "1.0.3"
+    const val VERSION_CODE = 21_000_004
+    const val VERSION_NAME = "1.0.4"
 
     /**
      * Compile SDK version. Must be updated when a new Android version is released.

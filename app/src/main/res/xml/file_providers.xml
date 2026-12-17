@@ -8,4 +8,6 @@
 <paths>
     <cache-path name="cache" path="." />
     <files-path name="notification_sounds" path="notification_sounds/" />
+    <!-- IM-CtPro：应用内更新下载的 APK（getExternalFilesDir(DIRECTORY_DOWNLOADS)） -->
+    <external-files-path name="update" path="Download/" />
 </paths>

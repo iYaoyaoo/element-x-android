@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.color.picker)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.core)   // IM-CtPro 应用内更新：FileProvider
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.serialization.json)
     api(projects.features.preferences.api)

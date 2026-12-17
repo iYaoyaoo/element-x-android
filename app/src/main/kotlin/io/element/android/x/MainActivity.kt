@@ -34,6 +34,7 @@ import io.element.android.features.lockscreen.api.LockScreenEntryPoint
 import io.element.android.features.lockscreen.api.LockScreenLockState
 import io.element.android.features.lockscreen.api.LockScreenService
 import io.element.android.features.lockscreen.api.handleSecureFlag
+import io.element.android.features.preferences.impl.update.AppUpdateHost
 import io.element.android.libraries.architecture.appyx.DebugNavStateNodeHost
 import io.element.android.libraries.architecture.bindings
 import io.element.android.libraries.core.log.logger.LoggerTag
@@ -95,6 +96,8 @@ class MainActivity : NodeActivity() {
                 ) {
                     if (migrationState.migrationAction.isSuccess()) {
                         MainNodeHost()
+                        // IM-CtPro：应用内更新检查/提示（发现新版本弹窗、下载进度、安装）
+                        AppUpdateHost(buildMeta = appBindings.buildMeta())
                     } else {
                         appBindings.migrationEntryPoint().Render(
                             state = migrationState,

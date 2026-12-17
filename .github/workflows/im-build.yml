@@ -49,7 +49,10 @@ jobs:
         id: appver
         run: |
           V=$(grep -oE 'VERSION_NAME = "[^"]+"' plugins/src/main/kotlin/Versions.kt | head -1 | cut -d'"' -f2)
+          B=$(grep -oE 'VERSION_CODE = [0-9_]+' plugins/src/main/kotlin/Versions.kt | head -1 | grep -oE '[0-9_]+' | tr -d '_')
+          C=$((B * 10 + 2))
           echo "version=${V}" >> "$GITHUB_OUTPUT"
+          echo "code=${C}" >> "$GITHUB_OUTPUT"
 
       - name: Release APK
         uses: softprops/action-gh-release@v2
@@ -60,7 +63,7 @@ jobs:
           body: |
             **IM-CtPro** 安卓客户端预发布版本（基于 Element X fork，自托管 Matrix 即时通讯）。
 
-            - **应用名**：IM-CtPro；**版本**：${{ steps.appver.outputs.version }}
+            - **应用名**：IM-CtPro；**版本**：${{ steps.appver.outputs.version }}（versionCode ${{ steps.appver.outputs.code }}）
             - **安装包**：仅 `app-gplay-arm64-v8a-release.apk`（arm64-v8a，适配现代安卓手机；不再产出 universal / x86 / 32 位包）
             - **登录服务器**：你自己的自建 homeserver（如 `<your-im-domain>`）
             - **推送**：内置 UnifiedPush 分发器 + 自建 ntfy / pushgw（8443），不依赖 Google 服务
@@ -71,3 +74,18 @@ jobs:
           files: app/build/outputs/apk/gplay/release/app-gplay-arm64-v8a-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 自建更新分发（build-33 起）：构建成功后把 APK 推到自己的服务器
+      # （HTTPS PUT，用 Actions 内置 GITHUB_TOKEN 鉴权；服务器 updater 用 GitHub API 验证该 token 对仓库有
+      #  contents:write，无须在仓库额外配置 secret）。App 内更新只从自建服务器下载（支持 Range 续传 + SHA-256 校验），
+      # GitHub Release 仅作归档/备份。
+      - name: Upload APK to self-hosted update server
+        run: |
+          curl -fsS --retry 3 --retry-delay 5 --max-time 600 -X PUT \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "X-Build: build-${{ github.run_number }}" \
+            -H "X-Version-Name: ${{ steps.appver.outputs.version }}" \
+            -H "X-Version-Code: ${{ steps.appver.outputs.code }}" \
+            -H "X-Notes: build-${{ github.run_number }}" \
+            --data-binary @app/build/outputs/apk/gplay/release/app-gplay-arm64-v8a-release.apk \
+            "https://im.iyaoyaoo.top:8443/update/upload"
