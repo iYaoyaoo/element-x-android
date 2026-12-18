@@ -3,7 +3,7 @@
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
 应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
 
-当前版本：**v1.0.6**（`versionName = 1.0.6`，`versionCode` 基值 `21_000_006`，arm64 APK 实际 `210_000_062`）。
+当前版本：**v1.0.7**（`versionName = 1.0.7`，`versionCode` 基值 `21_000_007`，arm64 APK 实际 `210_000_072`）。
 
 ## 本 fork 相对上游的改动
 
@@ -23,6 +23,7 @@
 | 12 | **应用内更新（build-33）** | `features/preferences/impl/.../update/AppUpdateManager.kt`、`update/AppUpdateUi.kt`、`about/AboutView.kt`/`AboutPresenter.kt`/`AboutState.kt`、`app/.../MainActivity.kt`、`app/AndroidManifest.xml`（`REQUEST_INSTALL_PACKAGES`）、`res/xml/file_providers.xml`（`update` 路径） | 启动后自动检查更新（6h 节流）+ 「设置 → 关于 → 检查更新」入口；HTTPS 从自建服务器 `https://<domain>:8443/update/` 下载（Range 断点续传 + SHA-256 校验 + FileProvider 安装），不走 GitHub |
 | 13 | **通知误取消修复（build-34）** | `libraries/push/impl/.../notifications/DefaultNotificationDrawerManager.kt`：`appNavigationState` 收集器只在 `isInForeground` 时调用 `onAppNavigationStateChange()` | 修复「在房间内按 Home 退后台后 ~0.8s 内来消息，通知弹出约 200ms 被自己取消」：退后台 700ms 后 ProcessLifecycleOwner 发 ON_STOP 使 `isInForeground=false`，原代码仍按 `navigationState=Room` 调 `clearMessagesForRoom()` 把刚弹的通知清掉。build-34 起退后台不再触发房间级清除（回前台时仍会清当前房间通知） |
 | 14 | **后台不标已读、通知不被清（build-35）** | `features/messages/impl/.../timeline/TimelinePresenter.kt`（注入 `AppForegroundStateService`，后台时 `OnScrollFinished` 不发已读回执）、`libraries/push/impl/.../notifications/DefaultNotificationDrawerManager.kt`（`clearReadRoomsNotifications` 仅前台生效） | 修复「聊天界面按 Home 后 1 秒内来消息 → 时间线自动滚动触发已读回执 → 未读归零 → 刚弹出的通知 0.2 秒后被 clearReadRoomsNotifications 取消」；复现证据：三星应用日志 12:18:32.703 `mark_as_read room=!TUq…`，32.744 发布通知，32.953 通知被取消 |
+| 15 | **OAuth 客户端注册元数据修复（build-36）** | `libraries/matrix/api/build.gradle.kts`（`CLIENT_URI` / `LOGO_URI` / `TOS_URI` / `POLICY_URI` 固定为 `https://element.io[...]`，不再跟随 `BuildTimeConfig.URL_*` 的 GitHub 链接） | 修复「卸载重装后登录报 `client registration failed: ... invalid_client_metadata: All metadata URIs must be subdomains of the client URI.`」：continuwuity 要求 OAuth 动态客户端注册的 logo/policy/tos 域名是 `client_uri` 域名的子域，且 native 回调 scheme `io.element.android` 必须以域名反向 `io.element` 开头；build-31 把 `URL_WEBSITE` 改成 GitHub 后 client_uri=github.com、logo_uri=element.io 不自洽。关于页链接不受影响（仍走 `features/preferences` 的 GitHub 链接） |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
