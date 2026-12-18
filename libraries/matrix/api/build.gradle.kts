@@ -29,21 +29,26 @@ android {
             type = "String",
             value = BuildTimeConfig.OAUTH_CLIENT_URL_PATH?.let { "\"$it\"" } ?: "null",
         )
+        // IM-CtPro（build-36 / v1.0.7）：OAuth 动态客户端注册元数据必须与回调 scheme 自洽——
+        // continuwuity 校验：logo/policy/tos 的域名必须是 client_uri 域名的子域，且 native 私用 scheme
+        //（本应用固定为 io.element.android，见 login_redirect_scheme）必须以 client_uri 域名的反向域名
+        //（io.element）开头。因此这里固定用 element.io 兜底，不再跟随 BuildTimeConfig.URL_* 的 GitHub 链接
+        //（关于页/隐私政策链接仍由 features/preferences 的 BuildConfig 指向 GitHub，不受影响）。
         buildConfigFieldStr(
             name = "CLIENT_URI",
-            value = BuildTimeConfig.URL_WEBSITE ?: "https://element.io"
+            value = "https://element.io"
         )
         buildConfigFieldStr(
             name = "LOGO_URI",
-            value = BuildTimeConfig.URL_LOGO ?: "https://element.io/mobile-icon.png"
+            value = "https://element.io/mobile-icon.png"
         )
         buildConfigFieldStr(
             name = "TOS_URI",
-            value = BuildTimeConfig.URL_ACCEPTABLE_USE ?: "https://element.io/acceptable-use-policy-terms"
+            value = "https://element.io/acceptable-use-policy-terms"
         )
         buildConfigFieldStr(
             name = "POLICY_URI",
-            value = BuildTimeConfig.URL_POLICY ?: "https://element.io/privacy"
+            value = "https://element.io/privacy"
         )
     }
 }
