@@ -21,7 +21,9 @@ import io.element.android.libraries.matrix.api.verification.VerificationRequest
 import io.element.android.libraries.matrix.impl.util.cancelAndDestroy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +49,7 @@ import org.matrix.rustcomponents.sdk.VerificationStateListener
 import org.matrix.rustcomponents.sdk.use
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import org.matrix.rustcomponents.sdk.SessionVerificationData as RustSessionVerificationData
 import org.matrix.rustcomponents.sdk.SessionVerificationRequestDetails as RustSessionVerificationRequestDetails
@@ -55,8 +59,21 @@ class RustSessionVerificationService(
     isSyncServiceReady: Flow<Boolean>,
     private val sessionCoroutineScope: CoroutineScope,
     private val sessionDispatcher: CoroutineDispatcher,
+    private val restartSyncService: suspend () -> Unit = {},
 ) : SessionVerificationService, SessionVerificationControllerDelegate {
+    companion object {
+        // Matrix Rust SDK only flushes its outgoing E2EE queue at the start/end of the
+        // 30s long-poll of the `encryption` sliding sync connection. Verification keys,
+        // `m.key.verification.done` and cross-signing signature uploads generated from
+        // `room-list` events therefore sit in the queue for up to 30s. Restarting the
+        // sync service while a SAS flow waits for the peer forces an immediate flush.
+        private val OUTGOING_FLUSH_INTERVAL = 1_500.milliseconds
+        private const val MAX_OUTGOING_FLUSH_ATTEMPTS = 40
+    }
+
     private var currentVerificationRequest: VerificationRequest? = null
+    private var outgoingFlushJob: Job? = null
+    private val outgoingFlushMutex = Mutex()
 
     private val encryptionService: Encryption = client.encryption()
     @Volatile
@@ -146,7 +163,10 @@ class RustSessionVerificationService(
         didCancel()
     }
 
-    override suspend fun approveVerification() = tryOrFail { verificationController.approveVerification() }
+    override suspend fun approveVerification() = tryOrFail {
+        verificationController.approveVerification()
+        startOutgoingFlushLoop("challenge approved")
+    }
 
     override suspend fun declineVerification() = tryOrFail { verificationController.declineVerification() }
 
@@ -188,15 +208,18 @@ class RustSessionVerificationService(
     }
 
     override fun didCancel() {
+        stopOutgoingFlushLoop()
         _verificationFlowState.value = VerificationFlowState.DidCancel
     }
 
     override fun didFail() {
+        stopOutgoingFlushLoop()
         Timber.e("Session verification failed with an unknown error")
         _verificationFlowState.value = VerificationFlowState.DidFail
     }
 
     override fun didFinish() {
+        stopOutgoingFlushLoop()
         sessionCoroutineScope.launch {
             // Ideally this should be `verificationController?.isVerified().orFalse()` but for some reason it returns false if run immediately
             // It also sometimes unexpectedly fails to report the session as verified, so we have to handle that possibility and fail if needed
@@ -228,17 +251,55 @@ class RustSessionVerificationService(
     }
 
     override fun didReceiveVerificationData(data: RustSessionVerificationData) {
+        stopOutgoingFlushLoop()
         _verificationFlowState.value = VerificationFlowState.DidReceiveVerificationData(data.map())
     }
 
     // When the actual SAS verification starts
     override fun didStartSasVerification() {
         _verificationFlowState.value = VerificationFlowState.DidStartSasVerification
+        startOutgoingFlushLoop("SAS verification started")
+    }
+
+    private fun startOutgoingFlushLoop(reason: String) {
+        when (_verificationFlowState.value) {
+            VerificationFlowState.Initial,
+            VerificationFlowState.DidFinish,
+            VerificationFlowState.DidCancel,
+            VerificationFlowState.DidFail -> return
+            else -> Unit
+        }
+        outgoingFlushJob?.cancel()
+        outgoingFlushJob = sessionCoroutineScope.launch(sessionDispatcher) {
+            Timber.d("Starting outgoing verification flush loop (%s)", reason)
+            repeat(MAX_OUTGOING_FLUSH_ATTEMPTS) { attempt ->
+                delay(OUTGOING_FLUSH_INTERVAL)
+                if (!isActive) return@launch
+                if (!canVerify.value) return@repeat
+                Timber.d("Refreshing sync to flush outgoing E2EE requests (%s, attempt=%d)", reason, attempt + 1)
+                // Never interrupt a stop/start pair: leaving the sync service stopped would be worse than the delay.
+                withContext(NonCancellable) {
+                    outgoingFlushMutex.withLock {
+                        runCatchingExceptions {
+                            restartSyncService()
+                        }.onFailure {
+                            Timber.w(it, "Failed to refresh sync for outgoing verification requests")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopOutgoingFlushLoop() {
+        outgoingFlushJob?.cancel()
+        outgoingFlushJob = null
     }
 
     // end-region
 
     override suspend fun reset(cancelAnyPendingVerificationAttempt: Boolean) {
+        stopOutgoingFlushLoop()
         currentVerificationRequest = null
         if (canVerify.value && cancelAnyPendingVerificationAttempt) {
             // Cancel any pending verification attempt
@@ -249,6 +310,7 @@ class RustSessionVerificationService(
 
     fun destroy() {
         Timber.d("Destroying RustSessionVerificationService")
+        stopOutgoingFlushLoop()
         // Must be set before checking whether the controller exists, see `ensureEncryptionIsInitialized()`
         isDestroyed.set(true)
         listener = null

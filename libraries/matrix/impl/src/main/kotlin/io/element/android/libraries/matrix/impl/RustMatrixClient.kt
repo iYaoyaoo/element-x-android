@@ -271,6 +271,10 @@ class RustMatrixClient(
         isSyncServiceReady = syncService.syncState.map { it == SyncState.Running },
         sessionCoroutineScope = sessionCoroutineScope,
         sessionDispatcher = sessionDispatcher,
+        restartSyncService = {
+            syncService.stopSync()
+            syncService.startSync()
+        },
     )
 
     private val roomInfoMapper = RoomInfoMapper()
