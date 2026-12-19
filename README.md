@@ -3,7 +3,7 @@
 基于 [element-hq/element-x-android](https://github.com/element-hq/element-x-android) 的定制 fork，
 应用名为 **IM-CtPro**，为自托管 Matrix 服务 **`<your-im-domain>`**（Continuwuity）定制，仅面向该服务器的用户。
 
-当前版本：**v1.0.8**（`versionName = 1.0.8`，`versionCode` 基值 `21_000_008`，arm64 APK 实际 `210_000_082`）。
+当前版本：**v1.0.9**（`versionName = 1.0.9`，`versionCode` 基值 `21_000_009`，arm64 APK 实际 `210_000_092`）。
 
 ## 本 fork 相对上游的改动
 
@@ -25,6 +25,7 @@
 | 14 | **后台不标已读、通知不被清（build-35）** | `features/messages/impl/.../timeline/TimelinePresenter.kt`（注入 `AppForegroundStateService`，后台时 `OnScrollFinished` 不发已读回执）、`libraries/push/impl/.../notifications/DefaultNotificationDrawerManager.kt`（`clearReadRoomsNotifications` 仅前台生效） | 修复「聊天界面按 Home 后 1 秒内来消息 → 时间线自动滚动触发已读回执 → 未读归零 → 刚弹出的通知 0.2 秒后被 clearReadRoomsNotifications 取消」；复现证据：三星应用日志 12:18:32.703 `mark_as_read room=!TUq…`，32.744 发布通知，32.953 通知被取消 |
 | 15 | **OAuth 客户端注册元数据修复（build-36）** | `libraries/matrix/api/build.gradle.kts`（`CLIENT_URI` / `LOGO_URI` / `TOS_URI` / `POLICY_URI` 固定为 `https://element.io[...]`，不再跟随 `BuildTimeConfig.URL_*` 的 GitHub 链接） | 修复「卸载重装后登录报 `client registration failed: ... invalid_client_metadata: All metadata URIs must be subdomains of the client URI.`」：continuwuity 要求 OAuth 动态客户端注册的 logo/policy/tos 域名是 `client_uri` 域名的子域，且 native 回调 scheme `io.element.android` 必须以域名反向 `io.element` 开头；build-31 把 `URL_WEBSITE` 改成 GitHub 后 client_uri=github.com、logo_uri=element.io 不自洽。关于页链接不受影响（仍走 `features/preferences` 的 GitHub 链接） |
 | 16 | **品牌应用图标（build-37）** | `appicon/element/src/main/`（`ic_launcher*` 各密度 `webp`、`ic_launcher-playstore.png`）与 `appicon/element/src/{debug,nightly,release}/res/drawable/ic_launcher_background.xml`（`#0B1733`） | 主方案 C3：M 形对话气泡 + 锁孔负空间；深墨蓝满底 + 电光蓝紫渐变 + 青色点缀；自适应前景 / 单色主题图标 / 传统圆角与圆形图标全密度替换（CL-107） |
+| 17 | **会话验证 outgoing 队列延迟修复（build-38）** | `libraries/matrix/impl/.../verification/RustSessionVerificationService.kt`（SAS 开始/等待对端确认期间每 1.5s 触发一次同步刷新，强制 SDK 立即 flush 待发 E2EE 队列；终态/取消/重置停止）、`libraries/matrix/impl/.../RustMatrixClient.kt`（注入 `syncService.stopSync()`→`startSync()` 刷新回调） | 修复 Matrix Rust SDK 的 `room-list` 滑动同步处理验证事件后不立即 flush outgoing E2EE 队列、导致 `m.key.verification.key` / `done` / 跨签名上传最多等 `encryption` 连接 30s 长轮询超时才发出的问题（CL-108） |
 
 上游的其余功能（音视频、加密、UI 等）未改动。
 
@@ -69,8 +70,8 @@
 
 ## 版本规则
 
-- `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.8**。
-- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_008`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_082`）。新版本号必须大于旧版才能覆盖安装。
+- `VERSION_NAME`：主.次.修订（语义化），按开发进度人工递增；当前 **1.0.9**。
+- `VERSION_CODE`：`Versions.kt` 中的基值，从 `21_000_000` 起，每次发版 +1（当前 `21_000_009`）；APK 实际 versionCode = 基值 × 10 + ABI 码（arm64-v8a = 2，当前 `210_000_092`）。新版本号必须大于旧版才能覆盖安装。
 
 ## 构建
 
